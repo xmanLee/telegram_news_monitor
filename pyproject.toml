@@ -1,0 +1,24 @@
+[project]
+name = "telegram-improve"
+version = "0.1.0"
+description = "监听自己的 Telegram 收件，并提醒处理未回复的消息。"
+requires-python = ">=3.11"
+dependencies = [
+  "telethon>=1.36",
+  "fastapi>=0.115",
+  "uvicorn>=0.32",
+  "python-dotenv>=1.0",
+]
+
+[project.scripts]
+telegram-improve = "telegram_improve.main:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+telegram_improve = ["static/*"]

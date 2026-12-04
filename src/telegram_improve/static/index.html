@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Telegram 待处理</title>
+  <link rel="stylesheet" href="/static/style.css?v=count">
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true">
+    <span class="glow glow-a"></span>
+    <span class="glow glow-b"></span>
+    <span class="glow glow-c"></span>
+  </div>
+  <main class="page">
+    <header class="top">
+      <div>
+        <p class="eyebrow">只看你自己的账号</p>
+        <h1>待处理消息</h1>
+      </div>
+      <div class="top-actions">
+        <button id="facetime" class="call-button hidden" type="button">FaceTime</button>
+        <div id="status" class="status">正在连接本地服务…</div>
+      </div>
+    </header>
+
+    <section id="setup" class="setup hidden"></section>
+
+    <form id="alert-form" class="alert-form">
+      <label>私聊音乐 <input id="music-after" name="music_after_seconds" type="number" min="1" max="86400" required> 秒</label>
+      <label>FaceTime <input id="facetime-after" name="facetime_after_seconds" type="number" min="1" max="86400" required> 秒</label>
+      <button type="submit" disabled>保存</button>
+      <span id="alert-note" class="alert-note"></span>
+    </form>
+
+    <section class="board">
+      <div class="section-head">
+        <h2>需要处理</h2>
+        <span id="attention-count" class="count">0</span>
+      </div>
+      <div id="attention" class="list"></div>
+    </section>
+
+    <section class="board">
+      <div class="section-head">
+        <h2>稍后提醒</h2>
+        <span id="snoozed-count" class="count">0</span>
+      </div>
+      <div id="snoozed" class="list"></div>
+    </section>
+
+    <section class="board muted">
+      <div class="section-head">
+        <h2>最近已处理</h2>
+      </div>
+      <div id="handled" class="list"></div>
+    </section>
+  </main>
+  <script src="/static/app.js?v=lite"></script>
+</body>
+</html>

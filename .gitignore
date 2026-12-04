@@ -1,0 +1,11 @@
+.venv/
+.env
+data/
+.idea/
+*.egg-info/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.session
+*.session-journal
+.DS_Store
