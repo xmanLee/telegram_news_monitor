@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Telegram 待处理</title>
-  <link rel="stylesheet" href="/static/style.css?v=count">
+  <meta http-equiv="Cache-Control" content="no-store">
+  <link rel="stylesheet" href="/static/style.css?v=fold">
 </head>
 <body>
   <div class="backdrop" aria-hidden="true">
@@ -33,6 +34,24 @@
       <span id="alert-note" class="alert-note"></span>
     </form>
 
+    <section id="vip-board" class="board">
+      <div class="section-head">
+        <h2>VIP 名单</h2>
+        <button id="vip-toggle" class="fold" type="button" aria-expanded="true" aria-controls="vip-body">折叠</button>
+      </div>
+      <div id="vip-body">
+        <p class="vip-hint">名单里的人单独计时。私聊按这里的秒数放音乐，未处理的消息按这里的秒数打 FaceTime。其他人仍用上面的默认秒数。名字对得上显示名或用户名即可。</p>
+        <form id="vip-form" class="alert-form vip-form">
+          <label>名字 <input id="vip-name" name="name" type="text" maxlength="80" required placeholder="显示名或用户名"></label>
+          <label>音乐 <input id="vip-music" name="music_after_seconds" type="number" min="1" max="86400" value="120" required> 秒</label>
+          <label>FaceTime <input id="vip-facetime" name="facetime_after_seconds" type="number" min="1" max="86400" value="300" required> 秒</label>
+          <button type="submit">添加</button>
+          <span id="vip-note" class="alert-note"></span>
+        </form>
+        <div id="vips" class="list"></div>
+      </div>
+    </section>
+
     <section class="board">
       <div class="section-head">
         <h2>需要处理</h2>
@@ -56,6 +75,6 @@
       <div id="handled" class="list"></div>
     </section>
   </main>
-  <script src="/static/app.js?v=lite"></script>
+  <script src="/static/app.js?v=fold"></script>
 </body>
 </html>

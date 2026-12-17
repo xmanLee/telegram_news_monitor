@@ -4,7 +4,7 @@ import logging
 import subprocess
 import sys
 
-log = logging.getLogger("telegram_improve.notify")
+log = logging.getLogger("telegram_news_monitor.notify")
 
 
 class MacNotifier:

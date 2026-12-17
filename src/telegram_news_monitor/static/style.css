@@ -183,6 +183,12 @@ h2 {
   padding-left: 4px;
 }
 
+button.fold {
+  padding: 2px 10px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 .count {
   padding: 0;
   background: none;
@@ -353,6 +359,57 @@ button.primary:hover { background: var(--accent-deep); }
 .alert-note {
   color: var(--danger);
   min-height: 1em;
+}
+
+.vip-hint {
+  margin: -4px 0 12px;
+  padding-left: 4px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.vip-form input[type="text"] {
+  width: 180px;
+}
+
+.vip-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  background: var(--card);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 18px;
+  padding: 12px 14px;
+  box-shadow: var(--shadow);
+}
+
+.vip-row input {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.vip-row input[type="text"] { width: 160px; }
+.vip-row input[type="number"] { width: 72px; }
+
+.vip-row input:focus {
+  outline: 2px solid rgba(29, 111, 232, 0.28);
+  border-color: var(--accent);
+}
+
+.tag.vip {
+  background: #f3e8ff;
+  color: #6d28d9;
+}
+
+button.danger {
+  color: var(--danger);
 }
 
 .warn {

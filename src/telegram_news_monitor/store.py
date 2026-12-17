@@ -5,6 +5,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from telegram_news_monitor.vip import match_key, normalize_name
+
 
 class Store:
     def __init__(self, path: Path):
@@ -40,8 +42,20 @@ class Store:
             self._conn.execute("ALTER TABLE messages ADD COLUMN last_music_at INTEGER")
         if "last_facetime_at" not in columns:
             self._conn.execute("ALTER TABLE messages ADD COLUMN last_facetime_at INTEGER")
+        if "bot_message_id" not in columns:
+            self._conn.execute("ALTER TABLE messages ADD COLUMN bot_message_id INTEGER")
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_messages_status ON messages(status, received_at)"
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS vips (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                music_after_seconds INTEGER NOT NULL,
+                facetime_after_seconds INTEGER NOT NULL
+            )
+            """
         )
         self._conn.commit()
 
@@ -84,6 +98,15 @@ class Store:
             )
             self._conn.commit()
             return cur.rowcount > 0
+
+    def set_bot_message(self, chat_id: int, message_id: int, bot_message_id: int) -> None:
+        self._update(
+            """
+            UPDATE messages SET bot_message_id = ?
+            WHERE chat_id = ? AND message_id = ?
+            """,
+            (bot_message_id, chat_id, message_id),
+        )
 
     def inbox(self, *, now: int, handled_limit: int = 20) -> dict[str, list[dict[str, Any]]]:
         with self._lock:
@@ -156,18 +179,26 @@ class Store:
             (chat_id, message_id),
         )
 
-    def handle_chat_before(self, chat_id: int, ts: int) -> int:
+    def handle_chat_before(self, chat_id: int, ts: int) -> list[dict[str, Any]]:
         with self._lock:
-            cur = self._conn.execute(
+            rows = self._conn.execute(
                 """
-                UPDATE messages
-                SET status = 'handled', handled_at = ?, snooze_until = NULL
+                SELECT * FROM messages
                 WHERE chat_id = ? AND status = 'pending' AND received_at <= ?
                 """,
-                (ts, chat_id, ts),
-            )
-            self._conn.commit()
-            return cur.rowcount
+                (chat_id, ts),
+            ).fetchall()
+            if rows:
+                self._conn.execute(
+                    """
+                    UPDATE messages
+                    SET status = 'handled', handled_at = ?, snooze_until = NULL
+                    WHERE chat_id = ? AND status = 'pending' AND received_at <= ?
+                    """,
+                    (ts, chat_id, ts),
+                )
+                self._conn.commit()
+        return [_row_to_dict(row) for row in rows]
 
     def due_for_reminder(self, now: int, remind_after: int, remind_interval: int) -> list[dict[str, Any]]:
         with self._lock:
@@ -198,6 +229,93 @@ class Store:
                 (now - after_seconds, now),
             ).fetchall()
         return [_row_to_dict(row) for row in rows]
+
+    def unsnoozed_pending(self, now: int, *, chat_type: str | None = None) -> list[dict[str, Any]]:
+        sql = """
+            SELECT * FROM messages
+            WHERE status = 'pending'
+              AND (snooze_until IS NULL OR snooze_until <= ?)
+        """
+        params: list[Any] = [now]
+        if chat_type:
+            sql += " AND chat_type = ?"
+            params.append(chat_type)
+        sql += " ORDER BY received_at ASC"
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        return [_row_to_dict(row) for row in rows]
+
+    def list_vips(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT id, name, music_after_seconds, facetime_after_seconds
+                FROM vips
+                ORDER BY id ASC
+                """
+            ).fetchall()
+        return [_row_to_dict(row) for row in rows]
+
+    def add_vip(self, name: str, music_after_seconds: int, facetime_after_seconds: int) -> dict[str, Any]:
+        display = _vip_name(name)
+        with self._lock:
+            self._ensure_vip_name_free(display, ignore_id=None)
+            cur = self._conn.execute(
+                """
+                INSERT INTO vips (name, music_after_seconds, facetime_after_seconds)
+                VALUES (?, ?, ?)
+                """,
+                (display, music_after_seconds, facetime_after_seconds),
+            )
+            self._conn.commit()
+            vip_id = int(cur.lastrowid)
+        return {
+            "id": vip_id,
+            "name": display,
+            "music_after_seconds": music_after_seconds,
+            "facetime_after_seconds": facetime_after_seconds,
+        }
+
+    def update_vip(
+        self,
+        vip_id: int,
+        name: str,
+        music_after_seconds: int,
+        facetime_after_seconds: int,
+    ) -> dict[str, Any] | None:
+        display = _vip_name(name)
+        with self._lock:
+            row = self._conn.execute("SELECT id FROM vips WHERE id = ?", (vip_id,)).fetchone()
+            if row is None:
+                return None
+            self._ensure_vip_name_free(display, ignore_id=vip_id)
+            self._conn.execute(
+                """
+                UPDATE vips
+                SET name = ?, music_after_seconds = ?, facetime_after_seconds = ?
+                WHERE id = ?
+                """,
+                (display, music_after_seconds, facetime_after_seconds, vip_id),
+            )
+            self._conn.commit()
+        return {
+            "id": vip_id,
+            "name": display,
+            "music_after_seconds": music_after_seconds,
+            "facetime_after_seconds": facetime_after_seconds,
+        }
+
+    def delete_vip(self, vip_id: int) -> bool:
+        return self._update("DELETE FROM vips WHERE id = ?", (vip_id,))
+
+    def _ensure_vip_name_free(self, name: str, ignore_id: int | None) -> None:
+        key = match_key(name)
+        rows = self._conn.execute("SELECT id, name FROM vips").fetchall()
+        for row in rows:
+            if ignore_id is not None and int(row["id"]) == ignore_id:
+                continue
+            if match_key(row["name"]) == key:
+                raise ValueError("这个名字已经在 VIP 名单里")
 
     def attention_overdue(self, now: int, after_seconds: int) -> list[dict[str, Any]]:
         with self._lock:
@@ -256,3 +374,12 @@ class Store:
 
 def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     return {key: row[key] for key in row.keys()}
+
+
+def _vip_name(name: str) -> str:
+    display = normalize_name(name)
+    if not display:
+        raise ValueError("名字不能为空")
+    if len(display) > 80:
+        raise ValueError("名字最多 80 个字")
+    return display

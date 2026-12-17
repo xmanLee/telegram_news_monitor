@@ -4,7 +4,7 @@ import json
 import threading
 from pathlib import Path
 
-from telegram_improve.config import ROOT, Settings
+from telegram_news_monitor.config import ROOT, Settings
 
 ALERTS_PATH = ROOT / "data" / "alerts.json"
 MIN_SECONDS = 1

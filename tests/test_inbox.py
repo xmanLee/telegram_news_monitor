@@ -1,14 +1,32 @@
+import asyncio
 import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
 
-from telegram_improve.config import Settings
-from telegram_improve.facetime import facetime_url
-from telegram_improve.monitor import should_track
-from telegram_improve.open_chat import chat_url
-from telegram_improve.reminders import in_quiet_hours, summary
-from telegram_improve.store import Store
+from telegram_news_monitor.bot_forward import (
+    _recent_problems,
+    format_forward,
+    forward_incoming,
+    heartbeat_slot,
+    heartbeat_text,
+    notify_problem,
+    problem_text,
+    send_heartbeat,
+)
+from telegram_news_monitor.config import Settings
+from telegram_news_monitor.facetime import facetime_url, mask_label
+from telegram_news_monitor.monitor import (
+    drop_session,
+    folder_title,
+    names_always_watched,
+    session_must_drop,
+    should_track,
+)
+from telegram_news_monitor.open_chat import chat_url
+from telegram_news_monitor.reminders import in_quiet_hours, summary
+from telegram_news_monitor.store import Store
+from telegram_news_monitor.vip import find_vip, overdue_items
 
 
 class _Message:
@@ -72,7 +90,8 @@ class InboxTests(unittest.TestCase):
     def test_reply_handles_only_earlier_messages(self):
         sample(self.store, 1, received_at=1_000)
         sample(self.store, 2, received_at=3_000)
-        self.assertEqual(self.store.handle_chat_before(7, 2_000), 1)
+        handled = self.store.handle_chat_before(7, 2_000)
+        self.assertEqual([item["message_id"] for item in handled], [1])
         inbox = self.store.inbox(now=4_000)
         self.assertEqual([item["message_id"] for item in inbox["attention"]], [2])
         self.assertEqual([item["message_id"] for item in inbox["handled"]], [1])
@@ -108,11 +127,31 @@ class InboxTests(unittest.TestCase):
             facetime_repeat_seconds=900,
             web_host="127.0.0.1",
             web_port=8787,
+            bot_token="",
+            bot_chat_id="",
+            bot_heartbeat=True,
         )
         self.assertTrue(should_track(_event(group=True, mentioned=True), settings))
         self.assertFalse(should_track(_event(group=True, mentioned=False), settings))
         self.assertFalse(should_track(_event(channel=True), settings))
         self.assertTrue(should_track(_event(private=True), settings))
+        always = Settings(**{**settings.__dict__, "watch_always": ("JSYW 技术支持", "yw_jssupport")})
+        self.assertTrue(names_always_watched(always, "JSYW 技术支持"))
+        self.assertTrue(names_always_watched(always, "yw_jssupport"))
+        class _Title:
+            text = "JSYW 技术支持"
+        class _Folder:
+            title = _Title()
+        self.assertTrue(names_always_watched(always, folder_title(_Folder())))
+        self.assertTrue(should_track(_event(group=True, mentioned=False), always, ("JSYW 技术支持",)))
+
+    def test_transport_error_keeps_session(self):
+        self.assertFalse(session_must_drop("Connection to Telegram failed 5 time(s)"))
+        self.assertTrue(
+            session_must_drop(
+                "The authorization key (session file) was used under two different IP addresses simultaneously, and can no longer be used."
+            )
+        )
 
     def test_private_music_waits_ten_minutes_and_skips_groups(self):
         sample(self.store, 1, received_at=1_000)
@@ -137,6 +176,53 @@ class InboxTests(unittest.TestCase):
         self.store.snooze(7, 1, until=9_000)
         self.assertEqual(self.store.private_overdue(2_000, 600), [])
 
+    def test_drop_session_removes_session_files(self):
+        base = Path(self.tmp.name) / "telegram"
+        session = Path(f"{base}.session")
+        journal = Path(f"{base}.session-journal")
+        session.write_text("x")
+        journal.write_text("y")
+        drop_session(base)
+        self.assertFalse(session.exists())
+        self.assertFalse(journal.exists())
+
+    def test_vip_uses_its_own_music_and_facetime_seconds(self):
+        sample(self.store, 1, received_at=1_000)
+        self.store.add_message(
+            chat_id=8,
+            message_id=2,
+            chat_title="Bea",
+            chat_type="private",
+            sender_name="Bea",
+            sender_id=4,
+            username="bea",
+            preview="稍后",
+            received_at=1_000,
+        )
+        saved = self.store.add_vip("@Ada", 120, 180)
+        self.assertEqual(saved["name"], "Ada")
+        with self.assertRaises(ValueError):
+            self.store.add_vip("ada", 200, 200)
+        now = 1_000 + 150
+        vips = self.store.list_vips()
+        self.assertEqual(find_vip({"sender_name": "Ada", "chat_title": "Ada", "username": "ada"}, vips)["id"], saved["id"])
+        music = overdue_items(
+            self.store.unsnoozed_pending(now, chat_type="private"),
+            now,
+            600,
+            vips,
+            "music_after_seconds",
+        )
+        self.assertEqual([item["sender_name"] for item in music], ["Ada"])
+        calls = overdue_items(self.store.unsnoozed_pending(now), now, 900, vips, "facetime_after_seconds")
+        self.assertEqual(calls, [])
+        calls = overdue_items(self.store.unsnoozed_pending(1_000 + 180), 1_000 + 180, 900, vips, "facetime_after_seconds")
+        self.assertEqual([item["sender_name"] for item in calls], ["Ada"])
+        edited = self.store.update_vip(saved["id"], "Ada Lee", 90, 90)
+        self.assertEqual(edited["name"], "Ada Lee")
+        self.assertTrue(self.store.delete_vip(saved["id"]))
+        self.assertEqual(self.store.list_vips(), [])
+
     def test_facetime_waits_fifteen_minutes_and_builds_a_call_url(self):
         sample(self.store, 1, received_at=1_000)
         self.assertEqual(self.store.attention_overdue(1_000 + 899, 900), [])
@@ -148,6 +234,7 @@ class InboxTests(unittest.TestCase):
         self.assertEqual(facetime_url("ada@icloud.com", audio=False), "facetime://ada@icloud.com")
         with self.assertRaises(ValueError):
             facetime_url("not a contact")
+        self.assertEqual(mask_label("+8613800138000"), "+8613800138***")
 
     def test_lite_link_uses_username_or_private_id(self):
         self.assertEqual(chat_url({"username": "@Ada_1", "chat_type": "group"}), "tg://resolve?domain=Ada_1")
@@ -161,6 +248,87 @@ class InboxTests(unittest.TestCase):
         ])
         self.assertEqual(title, "有 2 条 Telegram 消息待处理")
         self.assertEqual(body, "Bea：晚上开会")
+
+    def test_bot_forward_needs_token_and_chat_and_formats_private_text(self):
+        self.assertEqual(
+            format_forward(chat_title="Ada", chat_type="private", sender_name="Ada", preview="在吗"),
+            "⭕ 私聊 · Ada\n在吗",
+        )
+        self.assertTrue(format_forward(
+            chat_title="Ada", chat_type="private", sender_name="Ada", preview="在吗", handled=True,
+        ).startswith("🟢 "))
+        settings = Settings(
+            api_id=1,
+            api_hash="x",
+            phone="",
+            session_path=Path("x"),
+            db_path=Path("x"),
+            watch_private=True,
+            watch_groups="mentions",
+            watch_channels=False,
+            auto_handle_on_reply=True,
+            remind_after_seconds=300,
+            remind_interval_seconds=900,
+            quiet_hours="",
+            notify_macos=True,
+            private_music=True,
+            private_music_after_seconds=600,
+            private_music_repeat_seconds=600,
+            music_path="",
+            facetime_target="",
+            facetime_audio=True,
+            facetime_after_seconds=900,
+            facetime_repeat_seconds=900,
+            web_host="127.0.0.1",
+            web_port=8787,
+            bot_token="",
+            bot_chat_id="",
+            bot_heartbeat=True,
+        )
+        self.assertFalse(asyncio.run(forward_incoming(
+            settings, chat_title="Ada", chat_type="private", sender_name="Ada", preview="在吗",
+        )))
+        sent = {}
+
+        def poster(token, chat_id, text):
+            sent["token"] = token
+            sent["chat_id"] = chat_id
+            sent["text"] = text
+
+        enabled = Settings(**{**settings.__dict__, "bot_token": "123:abc", "bot_chat_id": "99"})
+        self.assertTrue(asyncio.run(forward_incoming(
+            enabled,
+            chat_title="项目群",
+            chat_type="group",
+            sender_name="Ada",
+            preview="看一下",
+            poster=poster,
+        )))
+        self.assertEqual(sent, {"token": "123:abc", "chat_id": "99", "text": "⭕ 群 · 项目群\n来自 Ada\n看一下"})
+        when = datetime(2026, 12, 8, 17, 0)
+        self.assertEqual(heartbeat_slot(when), "2026-12-08 17")
+        self.assertNotEqual(heartbeat_slot(when), heartbeat_slot(datetime(2026, 12, 8, 16, 59)))
+        self.assertEqual(heartbeat_text(when, "wbAndy"), "心跳 2026-12-08 17:00 · wbAndy · 监听正常")
+        beats = {}
+
+        def beat(token, chat_id, text):
+            beats["text"] = text
+
+        self.assertTrue(asyncio.run(send_heartbeat(enabled, when, "wbAndy", poster=beat)))
+        self.assertEqual(beats["text"], "心跳 2026-12-08 17:00 · wbAndy · 监听正常")
+        self.assertIsNone(asyncio.run(send_heartbeat(settings, when, "wbAndy", poster=beat)))
+        self.assertIsNone(problem_text("ready", ""))
+        self.assertIn("手机号", problem_text("need_phone") or "")
+        self.assertIn("验证码不正确", problem_text("need_code", "验证码不正确") or "")
+        _recent_problems.clear()
+        posted = []
+
+        def capture(_token, _chat_id, text):
+            posted.append(text)
+
+        self.assertTrue(notify_problem(enabled, "报错\n尚未登录", poster=capture))
+        self.assertFalse(notify_problem(enabled, "报错\n尚未登录", poster=capture))
+        self.assertEqual(posted, ["报错\n尚未登录"])
 
 
 if __name__ == "__main__":

@@ -48,6 +48,10 @@ class Settings:
     facetime_repeat_seconds: int
     web_host: str
     web_port: int
+    bot_token: str
+    bot_chat_id: str
+    bot_heartbeat: bool
+    watch_always: tuple[str, ...] = ()
 
     @property
     def configured(self) -> bool:
@@ -64,6 +68,8 @@ def load_settings() -> Settings:
     watch_groups = os.getenv("WATCH_GROUPS", "mentions").strip().lower() or "mentions"
     if watch_groups not in {"off", "mentions", "all"}:
         raise ValueError("WATCH_GROUPS 只能是 off、mentions 或 all")
+    always_raw = os.getenv("WATCH_ALWAYS", "JSYW 技术支持,yw_jssupport")
+    watch_always = tuple(part.strip() for part in always_raw.split(",") if part.strip())
 
     return Settings(
         api_id=api_id,
@@ -89,4 +95,8 @@ def load_settings() -> Settings:
         facetime_repeat_seconds=_int("FACETIME_REPEAT_SECONDS", 900),
         web_host=os.getenv("WEB_HOST", "127.0.0.1").strip() or "127.0.0.1",
         web_port=_int("WEB_PORT", 8787),
+        bot_token=os.getenv("BOT_TOKEN", "").strip(),
+        bot_chat_id=os.getenv("BOT_CHAT_ID", "").strip(),
+        bot_heartbeat=_bool("BOT_HEARTBEAT", True),
+        watch_always=watch_always,
     )

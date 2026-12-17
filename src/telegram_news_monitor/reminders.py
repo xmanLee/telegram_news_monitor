@@ -6,13 +6,15 @@ from datetime import datetime
 
 from pathlib import Path
 
-from telegram_improve.config import ROOT, Settings
-from telegram_improve.facetime import FaceTimeCaller
-from telegram_improve.music import MusicPlayer, ensure_track
-from telegram_improve.notify import MacNotifier
-from telegram_improve.store import Store
+from telegram_news_monitor.bot_forward import heartbeat_slot, send_heartbeat
+from telegram_news_monitor.config import ROOT, Settings
+from telegram_news_monitor.facetime import FaceTimeCaller
+from telegram_news_monitor.music import MusicPlayer, ensure_track
+from telegram_news_monitor.notify import MacNotifier
+from telegram_news_monitor.store import Store
+from telegram_news_monitor.vip import overdue_items, seconds_for
 
-log = logging.getLogger("telegram_improve.reminders")
+log = logging.getLogger("telegram_news_monitor.reminders")
 
 
 def in_quiet_hours(now: datetime, spec: str) -> bool:
@@ -62,7 +64,15 @@ def sync_private_music(settings: Settings, store: Store, player: MusicPlayer, mu
     track = music_file(settings) if settings.private_music else None
     now = int(datetime.now().timestamp())
     quiet = in_quiet_hours(datetime.now(), settings.quiet_hours)
-    waiting = store.private_overdue(now, music_after_seconds) if track else []
+    waiting = []
+    if track:
+        waiting = overdue_items(
+            store.unsnoozed_pending(now, chat_type="private"),
+            now,
+            music_after_seconds,
+            store.list_vips(),
+            "music_after_seconds",
+        )
     if track is None or quiet or not waiting:
         player.stop()
         return
@@ -80,9 +90,15 @@ def _alert_seconds(state) -> tuple[int, int]:
 async def reminder_loop(settings: Settings, store: Store, notifier: MacNotifier, state, stop: asyncio.Event) -> None:
     caller = FaceTimeCaller()
     player = state.player
+    last_heartbeat = heartbeat_slot(datetime.now())
     while not stop.is_set():
         try:
             now_dt = datetime.now()
+            slot = heartbeat_slot(now_dt)
+            if slot != last_heartbeat and now_dt.minute < 5:
+                sent = await send_heartbeat(settings, now_dt, state.me_name or "")
+                if sent is not False:
+                    last_heartbeat = slot
             quiet = in_quiet_hours(now_dt, settings.quiet_hours)
             now = int(now_dt.timestamp())
             if settings.notify_macos and not quiet:
@@ -114,16 +130,24 @@ async def reminder_loop(settings: Settings, store: Store, notifier: MacNotifier,
 async def _call_if_unhandled(settings, store, caller: FaceTimeCaller, now: int, quiet: bool, facetime_after_seconds: int) -> None:
     if not settings.facetime_target or quiet:
         return
-    waiting = store.attention_overdue(now, facetime_after_seconds)
-    repeat = facetime_after_seconds
+    vips = store.list_vips()
+    waiting = overdue_items(
+        store.unsnoozed_pending(now),
+        now,
+        facetime_after_seconds,
+        vips,
+        "facetime_after_seconds",
+    )
     due = [
         item
         for item in waiting
-        if item["last_facetime_at"] is None or item["last_facetime_at"] <= now - repeat
+        if item["last_facetime_at"] is None
+        or item["last_facetime_at"] <= now - seconds_for(item, vips, "facetime_after_seconds", facetime_after_seconds)
     ]
     if not due:
         return
     placed = await caller.call(settings.facetime_target, audio=settings.facetime_audio)
     if placed:
         store.mark_facetime([(item["chat_id"], item["message_id"]) for item in due], now)
-        log.info("有 %s 条消息超过 %s 秒未处理，已拨打 FaceTime", len(due), facetime_after_seconds)
+        waited = seconds_for(due[0], vips, "facetime_after_seconds", facetime_after_seconds)
+        log.info("有 %s 条消息超过 %s 秒未处理，已拨打 FaceTime", len(due), waited)

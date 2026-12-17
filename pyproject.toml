@@ -1,5 +1,5 @@
 [project]
-name = "telegram-improve"
+name = "telegram-news-monitor"
 version = "0.1.0"
 description = "监听自己的 Telegram 收件，并提醒处理未回复的消息。"
 requires-python = ">=3.11"
@@ -11,7 +11,7 @@ dependencies = [
 ]
 
 [project.scripts]
-telegram-improve = "telegram_improve.main:main"
+telegram-news-monitor = "telegram_news_monitor.main:main"
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -21,4 +21,4 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-telegram_improve = ["static/*"]
+telegram_news_monitor = ["static/*"]

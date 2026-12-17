@@ -8,6 +8,14 @@ const facetimeAfterInput = document.querySelector("#facetime-after");
 const alertNote = document.querySelector("#alert-note");
 const alertForm = document.querySelector("#alert-form");
 const setupEl = document.querySelector("#setup");
+const vipForm = document.querySelector("#vip-form");
+const vipNameInput = document.querySelector("#vip-name");
+const vipMusicInput = document.querySelector("#vip-music");
+const vipFacetimeInput = document.querySelector("#vip-facetime");
+const vipNote = document.querySelector("#vip-note");
+const vipList = document.querySelector("#vips");
+const vipBody = document.querySelector("#vip-body");
+const vipToggle = document.querySelector("#vip-toggle");
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -40,6 +48,17 @@ function kindLabel(type) {
   return "频道";
 }
 
+function vipKey(value) {
+  return String(value || "").trim().replace(/^@/, "").toLowerCase();
+}
+
+function findVip(item, vips) {
+  const keys = new Set(
+    [item.sender_name, item.chat_title, item.username].map(vipKey).filter(Boolean),
+  );
+  return (vips || []).find((vip) => keys.has(vipKey(vip.name))) || null;
+}
+
 async function post(url, body) {
   const response = await fetch(url, {
     method: "POST",
@@ -58,13 +77,15 @@ function card(item, mode) {
   identity.append(el("div", "meta", `${kindLabel(item.chat_type)} · ${age(item.received_at)} · ${formatTime(item.received_at)}`));
   top.append(identity);
   const tags = el("div", "tags");
-  const musicAfter = latestStatus.private_music_after_seconds || 600;
+  const vip = findVip(item, latestStatus.vips);
+  if (vip) tags.append(el("span", "tag vip", "VIP"));
+  const musicAfter = vip ? vip.music_after_seconds : (latestStatus.private_music_after_seconds || 600);
   const ageSeconds = Date.now() / 1000 - item.received_at;
   if (mode === "attention" && item.chat_type === "private" && ageSeconds >= musicAfter) {
     const minutes = Math.round(musicAfter / 60);
     tags.append(el("span", "tag music", `超过 ${minutes} 分钟`));
   }
-  const callAfter = latestStatus.facetime_after_seconds || 900;
+  const callAfter = vip ? vip.facetime_after_seconds : (latestStatus.facetime_after_seconds || 900);
   if (mode === "attention" && latestStatus.facetime_enabled && ageSeconds >= callAfter) {
     tags.append(el("span", "tag call", "将拨打 FaceTime"));
   }
@@ -97,6 +118,12 @@ function card(item, mode) {
       snooze.addEventListener("click", () => act("/api/messages/snooze", item, { minutes }));
       actions.append(snooze);
     }
+    const person = item.sender_name || item.chat_title;
+    if (person && !vip) {
+      const addVip = el("button", "", "设为 VIP");
+      addVip.addEventListener("click", () => fillVipName(person));
+      actions.append(addVip);
+    }
   }
   node.append(actions);
   return node;
@@ -117,12 +144,13 @@ function fill(container, items, mode, emptyText) {
 }
 
 let lastPaint = "";
-let latestStatus = { private_music_after_seconds: 600, facetime_after_seconds: 900, facetime_enabled: false };
+let latestStatus = { private_music_after_seconds: 600, facetime_after_seconds: 900, facetime_enabled: false, vips: [] };
+let lastVips = "";
 
 async function refresh() {
   const [status, inbox] = await Promise.all([
-    fetch("/api/status").then((r) => r.json()),
-    fetch("/api/inbox").then((r) => r.json()),
+    fetch("/api/status", { cache: "no-store" }).then((r) => r.json()),
+    fetch("/api/inbox", { cache: "no-store" }).then((r) => r.json()),
   ]);
   const paintKey = JSON.stringify({
     status,
@@ -135,6 +163,7 @@ async function refresh() {
   renderStatus(status);
   renderFaceTime(status);
   renderAlertInputs(status);
+  renderVips(status.vips || []);
   fill(attentionEl, inbox.attention, "attention", "没有待处理消息。");
   fill(snoozedEl, inbox.snoozed, "snoozed", "没有被推迟的消息。");
   fill(handledEl, inbox.handled, "handled", "还没有处理记录。");
@@ -209,6 +238,152 @@ alertForm.addEventListener("submit", async (event) => {
     syncAlertButton();
   }
 });
+
+function renderVips(vips) {
+  const key = JSON.stringify(vips);
+  const editing = vipList.contains(document.activeElement);
+  if (editing || key === lastVips) return;
+  lastVips = key;
+  vipList.replaceChildren();
+  if (!vips.length) {
+    vipList.append(el("p", "empty", "还没有 VIP。填上面的名字和秒数即可添加。"));
+    return;
+  }
+  for (const vip of vips) vipList.append(vipRow(vip));
+}
+
+function vipRow(vip) {
+  const row = el("div", "vip-row");
+  const name = document.createElement("input");
+  name.type = "text";
+  name.maxLength = 80;
+  name.value = vip.name;
+  name.setAttribute("aria-label", "VIP 名字");
+  const music = document.createElement("input");
+  music.type = "number";
+  music.min = "1";
+  music.max = "86400";
+  music.value = vip.music_after_seconds;
+  music.setAttribute("aria-label", "音乐秒数");
+  const facetime = document.createElement("input");
+  facetime.type = "number";
+  facetime.min = "1";
+  facetime.max = "86400";
+  facetime.value = vip.facetime_after_seconds;
+  facetime.setAttribute("aria-label", "FaceTime 秒数");
+  const save = el("button", "", "保存");
+  save.type = "button";
+  const remove = el("button", "danger", "删除");
+  remove.type = "button";
+  const note = el("span", "alert-note", "");
+
+  function dirty() {
+    return name.value.trim() !== vip.name
+      || Number(music.value) !== vip.music_after_seconds
+      || Number(facetime.value) !== vip.facetime_after_seconds;
+  }
+
+  function sync() {
+    save.disabled = !dirty();
+    note.textContent = "";
+  }
+
+  name.addEventListener("input", sync);
+  music.addEventListener("input", sync);
+  facetime.addEventListener("input", sync);
+  save.addEventListener("click", async () => {
+    save.disabled = true;
+    try {
+      await post(`/api/vips/${vip.id}`, {
+        name: name.value.trim(),
+        music_after_seconds: Number(music.value),
+        facetime_after_seconds: Number(facetime.value),
+      });
+      lastVips = "";
+      lastPaint = "";
+      await refresh();
+    } catch (error) {
+      note.textContent = errorMessage(error);
+      sync();
+    }
+  });
+  remove.addEventListener("click", async () => {
+    remove.disabled = true;
+    try {
+      await request(`/api/vips/${vip.id}`, "DELETE");
+      lastVips = "";
+      lastPaint = "";
+      await refresh();
+    } catch (error) {
+      note.textContent = errorMessage(error);
+      remove.disabled = false;
+    }
+  });
+  sync();
+  row.append(name, el("span", "", "音乐"), music, el("span", "", "秒"), el("span", "", "FaceTime"), facetime, el("span", "", "秒"), save, remove, note);
+  return row;
+}
+
+function setVipFolded(folded) {
+  vipBody.classList.toggle("hidden", folded);
+  vipToggle.textContent = folded ? "展开" : "折叠";
+  vipToggle.setAttribute("aria-expanded", String(!folded));
+  localStorage.setItem("vip-folded", folded ? "1" : "0");
+}
+
+vipToggle.addEventListener("click", () => {
+  setVipFolded(!vipBody.classList.contains("hidden"));
+});
+setVipFolded(localStorage.getItem("vip-folded") === "1");
+
+function fillVipName(name) {
+  setVipFolded(false);
+  vipNameInput.value = name;
+  vipNote.textContent = "";
+  vipNameInput.focus();
+  document.querySelector("#vip-board").scrollIntoView({ block: "nearest" });
+}
+
+vipForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = vipForm.querySelector("button");
+  button.disabled = true;
+  try {
+    await post("/api/vips", {
+      name: vipNameInput.value.trim(),
+      music_after_seconds: Number(vipMusicInput.value),
+      facetime_after_seconds: Number(vipFacetimeInput.value),
+    });
+    vipNameInput.value = "";
+    vipNote.textContent = "";
+    lastVips = "";
+    lastPaint = "";
+    await refresh();
+  } catch (error) {
+    vipNote.textContent = errorMessage(error);
+  }
+  button.disabled = false;
+});
+
+function errorMessage(error) {
+  const text = String(error && error.message ? error.message : error);
+  try {
+    const parsed = JSON.parse(text);
+    if (typeof parsed.detail === "string") return parsed.detail;
+  } catch (ignored) {
+    // 接口有时直接返回文本。
+  }
+  return text || "保存失败";
+}
+
+async function request(url, method, body) {
+  const response = await fetch(url, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!response.ok) throw new Error(await response.text());
+}
 
 function renderFaceTime(status) {
   if (!status.facetime_enabled) {
@@ -310,6 +485,8 @@ function renderStatus(status) {
   if (status.telegram === "ready") {
     statusEl.classList.add("ready");
     statusEl.textContent = `监听中 · ${status.me_name || "已登录"}`;
+    setupEl.classList.add("hidden");
+    setupEl.replaceChildren();
     return;
   }
   if (status.telegram === "connecting") {
@@ -325,6 +502,23 @@ function renderStatus(status) {
     statusEl.textContent = "Telegram 连接失败";
     setupEl.classList.remove("hidden");
     setupEl.append(el("p", "", status.error || "请查看终端里的登录提示。"));
+    setupEl.append(el("p", "", "这份登录已经失效。重新登录会清掉本机旧登录，然后用手机号再登一次。"));
+    const retry = el("button", "primary", "重新登录");
+    retry.type = "button";
+    retry.addEventListener("click", async () => {
+      retry.disabled = true;
+      retry.textContent = "正在准备登录…";
+      try {
+        await post("/api/login/retry", {});
+        lastPaint = "";
+        await refresh();
+      } catch (error) {
+        retry.disabled = false;
+        retry.textContent = "重新登录";
+        console.error(error);
+      }
+    });
+    setupEl.append(retry);
     return;
   }
   statusEl.textContent = "尚未连接 Telegram";
@@ -344,10 +538,15 @@ function renderStatus(status) {
   setupEl.append(link);
 }
 
+if (window.__BOOTSTRAP_STATUS__) {
+  renderStatus(window.__BOOTSTRAP_STATUS__);
+}
+
 refresh().catch((error) => {
+  console.error(error);
+  if (statusEl.classList.contains("ready")) return;
   statusEl.classList.add("error");
   statusEl.textContent = "本地页面加载失败";
-  console.error(error);
 });
 setInterval(() => {
   refresh().catch((error) => console.error(error));

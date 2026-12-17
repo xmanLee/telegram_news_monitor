@@ -19,7 +19,7 @@ cp .env.example .env
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -e .
-telegram-improve
+telegram-news-monitor
 ```
 
 4. 第一次运行会在页面上要求输入手机号和验证码。登录成功后，会话保存在 `data/telegram.session`。

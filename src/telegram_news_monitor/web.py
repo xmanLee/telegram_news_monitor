@@ -1,21 +1,24 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import subprocess
 import time
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from telegram_improve.config import Settings
-from telegram_improve.facetime import FaceTimeCaller
-from telegram_improve.open_chat import chat_url, open_in_lite
-from telegram_improve.reminders import _alert_seconds, sync_private_music
-from telegram_improve.state import AppState
-from telegram_improve.store import Store
+from telegram_news_monitor.config import Settings
+from telegram_news_monitor.bot_forward import refresh_bot_messages
+from telegram_news_monitor.facetime import FaceTimeCaller, mask_label
+from telegram_news_monitor.open_chat import chat_url, open_in_lite
+from telegram_news_monitor.alerts import _bounded
+from telegram_news_monitor.reminders import _alert_seconds, sync_private_music
+from telegram_news_monitor.state import AppState
+from telegram_news_monitor.store import Store
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -46,29 +49,81 @@ class AlertBody(BaseModel):
     facetime_after_seconds: int = Field(ge=1, le=24 * 60 * 60)
 
 
+class VipBody(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    music_after_seconds: int = Field(ge=1, le=24 * 60 * 60)
+    facetime_after_seconds: int = Field(ge=1, le=24 * 60 * 60)
+
+
 def create_app(store: Store, settings: Settings, state: AppState) -> FastAPI:
     app = FastAPI(title="Telegram 待处理")
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
+    @app.middleware("http")
+    async def no_store(request, call_next):
+        response = await call_next(request)
+        path = request.url.path
+        if path == "/" or path.startswith("/api/") or path.endswith(".js"):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+            response.headers["Pragma"] = "no-cache"
+        return response
+
     @app.get("/")
     def index():
-        return FileResponse(STATIC_DIR / "index.html")
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        if state.telegram_status == "ready":
+            label = f"监听中 · {state.me_name or '已登录'}"
+            klass = "status ready"
+        elif state.telegram_status == "connecting":
+            label = "正在登录 Telegram…"
+            klass = "status"
+        elif state.telegram_status == "error":
+            label = "Telegram 连接失败"
+            klass = "status error"
+        else:
+            label = "正在连接本地服务…"
+            klass = "status"
+        html = html.replace(
+            'class="status">正在连接本地服务…',
+            f'class="{klass}">{label}',
+            1,
+        )
+        boot = json.dumps(
+            {
+                "telegram": state.telegram_status,
+                "error": state.telegram_error,
+                "me_name": state.me_name,
+            },
+            ensure_ascii=False,
+        )
+        html = html.replace("</head>", f"<script>window.__BOOTSTRAP_STATUS__={boot};</script></head>", 1)
+        return HTMLResponse(
+            html,
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate",
+                "Pragma": "no-cache",
+            },
+        )
 
     @app.get("/api/status")
     def status():
-        return {
+        body = {
             "telegram": state.telegram_status,
             "error": state.telegram_error,
             "me_name": state.me_name,
             "phone_hint": state.phone_hint,
+            "listening_since": state.listening_since,
             "watch_private": settings.watch_private,
             "watch_groups": settings.watch_groups,
             "remind_after_seconds": settings.remind_after_seconds,
             "private_music_after_seconds": _alert_seconds(state)[0],
             "facetime_enabled": bool(settings.facetime_target),
-            "facetime_label": settings.facetime_target,
+            "facetime_label": mask_label(settings.facetime_target),
             "facetime_after_seconds": _alert_seconds(state)[1],
+            "bot_enabled": bool(settings.bot_token and settings.bot_chat_id),
+            "vips": store.list_vips(),
         }
+        return JSONResponse(body, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/facetime")
     async def facetime_now():
@@ -82,6 +137,15 @@ def create_app(store: Store, settings: Settings, state: AppState) -> FastAPI:
     @app.get("/api/inbox")
     def inbox():
         return store.inbox(now=int(time.time()))
+
+    @app.post("/api/login/retry")
+    async def login_retry():
+        if state.telegram_status != "error" or state.relogin is None:
+            raise HTTPException(status_code=409, detail="当前不需要重新登录")
+        state.telegram_status = "connecting"
+        state.telegram_error = ""
+        state.relogin.set()
+        return {"ok": True}
 
     @app.post("/api/login/phone")
     async def login_phone(body: PhoneBody):
@@ -118,6 +182,9 @@ def create_app(store: Store, settings: Settings, state: AppState) -> FastAPI:
     async def handle(body: MessageRef):
         if not store.mark_handled(body.chat_id, body.message_id, int(time.time())):
             raise HTTPException(status_code=404, detail="找不到这条待处理消息")
+        item = store.get(body.chat_id, body.message_id)
+        if item is not None:
+            await refresh_bot_messages(settings, [item], handled=True)
         sync_private_music(settings, store, state.player, _alert_seconds(state)[0])
         return {"ok": True}
 
@@ -133,6 +200,9 @@ def create_app(store: Store, settings: Settings, state: AppState) -> FastAPI:
     async def reopen(body: MessageRef):
         if not store.reopen(body.chat_id, body.message_id):
             raise HTTPException(status_code=404, detail="找不到这条消息")
+        item = store.get(body.chat_id, body.message_id)
+        if item is not None:
+            await refresh_bot_messages(settings, [item], handled=False)
         sync_private_music(settings, store, state.player, _alert_seconds(state)[0])
         return {"ok": True}
 
@@ -146,6 +216,42 @@ def create_app(store: Store, settings: Settings, state: AppState) -> FastAPI:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         sync_private_music(settings, store, state.player, saved["music_after_seconds"])
         return saved
+
+    @app.get("/api/vips")
+    def list_vips():
+        return {"vips": store.list_vips()}
+
+    @app.post("/api/vips")
+    def create_vip(body: VipBody):
+        try:
+            saved = store.add_vip(body.name, _bounded(body.music_after_seconds), _bounded(body.facetime_after_seconds))
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        sync_private_music(settings, store, state.player, _alert_seconds(state)[0])
+        return saved
+
+    @app.post("/api/vips/{vip_id}")
+    def edit_vip(vip_id: int, body: VipBody):
+        try:
+            saved = store.update_vip(
+                vip_id,
+                body.name,
+                _bounded(body.music_after_seconds),
+                _bounded(body.facetime_after_seconds),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if saved is None:
+            raise HTTPException(status_code=404, detail="找不到这个 VIP")
+        sync_private_music(settings, store, state.player, _alert_seconds(state)[0])
+        return saved
+
+    @app.delete("/api/vips/{vip_id}")
+    def remove_vip(vip_id: int):
+        if not store.delete_vip(vip_id):
+            raise HTTPException(status_code=404, detail="找不到这个 VIP")
+        sync_private_music(settings, store, state.player, _alert_seconds(state)[0])
+        return {"ok": True}
 
     return app
 

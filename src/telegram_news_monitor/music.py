@@ -8,7 +8,7 @@ import sys
 import wave
 from pathlib import Path
 
-log = logging.getLogger("telegram_improve.music")
+log = logging.getLogger("telegram_news_monitor.music")
 
 RATE = 22050
 # 一段自写的短旋律，用来在私聊超时后提醒，不依赖外部曲库。
