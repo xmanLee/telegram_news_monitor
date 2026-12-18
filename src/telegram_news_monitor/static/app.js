@@ -3,6 +3,7 @@ const snoozedEl = document.querySelector("#snoozed");
 const handledEl = document.querySelector("#handled");
 const statusEl = document.querySelector("#status");
 const facetimeButton = document.querySelector("#facetime");
+const callNote = document.querySelector("#call-note");
 const musicAfterInput = document.querySelector("#music-after");
 const facetimeAfterInput = document.querySelector("#facetime-after");
 const alertNote = document.querySelector("#alert-note");
@@ -402,8 +403,10 @@ facetimeButton.addEventListener("click", async () => {
   try {
     await post("/api/facetime", {});
     facetimeButton.textContent = "已发起通话";
+    callNote.textContent = "";
   } catch (error) {
     facetimeButton.textContent = "拨打失败";
+    callNote.textContent = errorMessage(error);
     console.error(error);
   }
   setTimeout(() => {

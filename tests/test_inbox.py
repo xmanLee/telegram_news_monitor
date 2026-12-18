@@ -15,7 +15,7 @@ from telegram_news_monitor.bot_forward import (
     send_heartbeat,
 )
 from telegram_news_monitor.config import Settings
-from telegram_news_monitor.facetime import facetime_url, mask_label
+from telegram_news_monitor.facetime import call_failure_reason, facetime_url, mask_label
 from telegram_news_monitor.monitor import (
     drop_session,
     folder_title,
@@ -235,6 +235,8 @@ class InboxTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             facetime_url("not a contact")
         self.assertEqual(mask_label("+8613800138000"), "+8613800138***")
+        self.assertIn("终端", call_failure_reason("untrusted"))
+        self.assertIn("点此以呼叫", call_failure_reason(""))
 
     def test_lite_link_uses_username_or_private_id(self):
         self.assertEqual(chat_url({"username": "@Ada_1", "chat_type": "group"}), "tg://resolve?domain=Ada_1")

@@ -129,9 +129,10 @@ def create_app(store: Store, settings: Settings, state: AppState) -> FastAPI:
     async def facetime_now():
         if not settings.facetime_target:
             raise HTTPException(status_code=409, detail="还没有配置 FaceTime 号码")
-        placed = await FaceTimeCaller().call(settings.facetime_target, audio=settings.facetime_audio)
+        caller = FaceTimeCaller()
+        placed = await caller.call(settings.facetime_target, audio=settings.facetime_audio)
         if not placed:
-            raise HTTPException(status_code=409, detail="暂时无法拨打")
+            raise HTTPException(status_code=409, detail=caller.last_error or "暂时无法拨打")
         return {"ok": True}
 
     @app.get("/api/inbox")
