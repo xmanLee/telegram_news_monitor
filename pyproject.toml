@@ -8,10 +8,12 @@ dependencies = [
   "fastapi>=0.115",
   "uvicorn>=0.32",
   "python-dotenv>=1.0",
+  "pywebview>=5.0",
 ]
 
 [project.scripts]
 telegram-news-monitor = "telegram_news_monitor.main:main"
+telegram-news-monitor-desktop = "telegram_news_monitor.desktop:main"
 
 [build-system]
 requires = ["setuptools>=68"]

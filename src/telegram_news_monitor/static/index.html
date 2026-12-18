@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Telegram 待处理</title>
   <meta http-equiv="Cache-Control" content="no-store">
-  <link rel="stylesheet" href="/static/style.css?v=callnote">
+  <link rel="stylesheet" href="/static/style.css?v=ui10">
 </head>
 <body>
   <div class="backdrop" aria-hidden="true">
@@ -16,12 +16,46 @@
   <main class="page">
     <header class="top">
       <div>
-        <p class="eyebrow">只看你自己的账号</p>
-        <h1>待处理消息</h1>
+        <p class="eyebrow" data-i18n="eyebrow">只看你自己的账号</p>
+        <h1 data-i18n="title">待处理消息</h1>
       </div>
       <div class="top-actions">
-        <button id="facetime" class="call-button hidden" type="button">FaceTime</button>
-        <div id="status" class="status">正在连接本地服务…</div>
+        <div class="prefs">
+          <div id="modes" class="choices" role="group" data-i18n-aria="appearance" aria-label="外观">
+            <button type="button" data-mode="day" class="on" data-i18n="day">白天</button>
+            <button type="button" data-mode="night" data-i18n="night">黑夜</button>
+          </div>
+          <div id="langs" class="menu">
+            <button type="button" class="menu-btn" aria-haspopup="listbox" aria-expanded="false">
+              <span id="lang-value" class="menu-value">中</span>
+              <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
+            </button>
+            <div class="menu-list" role="listbox" data-i18n-aria="language" aria-label="语言" hidden>
+              <button type="button" role="option" data-lang="zh">中</button>
+              <button type="button" role="option" data-lang="en">EN</button>
+              <button type="button" role="option" data-lang="th">ไทย</button>
+              <button type="button" role="option" data-lang="vi">Việt</button>
+            </div>
+          </div>
+          <div id="themes" class="menu">
+            <button type="button" class="menu-btn" aria-haspopup="listbox" aria-expanded="false">
+              <span id="theme-dot" class="dot" style="--swatch:#1d6fe8"></span>
+              <span id="theme-value" class="menu-value">蓝色</span>
+              <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
+            </button>
+            <div class="menu-list" role="listbox" data-i18n-aria="theme" aria-label="主题色" hidden>
+              <button type="button" role="option" data-theme="blue"><span class="dot" style="--swatch:#1d6fe8"></span><span data-i18n="themeBlue">蓝色</span></button>
+              <button type="button" role="option" data-theme="teal"><span class="dot" style="--swatch:#0f9f78"></span><span data-i18n="themeTeal">青绿</span></button>
+              <button type="button" role="option" data-theme="violet"><span class="dot" style="--swatch:#7c3aed"></span><span data-i18n="themeViolet">紫色</span></button>
+              <button type="button" role="option" data-theme="rose"><span class="dot" style="--swatch:#e11d48"></span><span data-i18n="themeRose">玫红</span></button>
+              <button type="button" role="option" data-theme="amber"><span class="dot" style="--swatch:#d97706"></span><span data-i18n="themeAmber">琥珀</span></button>
+            </div>
+          </div>
+        </div>
+        <div class="status-row">
+          <button id="facetime" class="call-button hidden" type="button">FaceTime</button>
+          <div id="status" class="status">正在连接本地服务…</div>
+        </div>
       </div>
     </header>
     <p id="call-note" class="call-note"></p>
@@ -29,24 +63,37 @@
     <section id="setup" class="setup hidden"></section>
 
     <form id="alert-form" class="alert-form">
-      <label>私聊音乐 <input id="music-after" name="music_after_seconds" type="number" min="1" max="86400" required> 秒</label>
-      <label>FaceTime <input id="facetime-after" name="facetime_after_seconds" type="number" min="1" max="86400" required> 秒</label>
-      <button type="submit" disabled>保存</button>
+      <label><span data-i18n="music">私聊音乐</span> <input id="music-after" name="music_after_seconds" type="number" min="1" max="86400" required> <span data-i18n="seconds">秒</span></label>
+      <label>FaceTime <input id="facetime-after" name="facetime_after_seconds" type="number" min="1" max="86400" required> <span data-i18n="seconds">秒</span></label>
+      <button type="submit" disabled data-i18n="save">保存</button>
+      <label class="switch grace" for="chat-grace">
+        <input id="chat-grace" type="checkbox">
+        <span class="switch-track" aria-hidden="true"></span>
+        <span data-i18n="chatGrace">聊天中</span>
+        <input id="chat-grace-seconds" type="number" min="1" max="86400" value="180" aria-label="秒">
+        <span data-i18n="chatGraceWithin">秒内回复不提醒</span>
+      </label>
       <span id="alert-note" class="alert-note"></span>
     </form>
 
     <section id="vip-board" class="board">
       <div class="section-head">
-        <h2>VIP 名单</h2>
-        <button id="vip-toggle" class="fold" type="button" aria-expanded="true" aria-controls="vip-body">折叠</button>
+        <h2 data-i18n="vipTitle">VIP 名单</h2>
+        <button id="vip-toggle" class="fold" type="button" aria-expanded="true" aria-controls="vip-body" data-i18n="fold">折叠</button>
+        <span id="vip-names" class="vip-names hidden"></span>
+        <label class="switch" for="vip-only">
+          <input id="vip-only" type="checkbox">
+          <span class="switch-track" aria-hidden="true"></span>
+          <span data-i18n="vipOnly">只监控 VIP</span>
+        </label>
       </div>
       <div id="vip-body">
-        <p class="vip-hint">名单里的人单独计时。私聊按这里的秒数放音乐，未处理的消息按这里的秒数打 FaceTime。其他人仍用上面的默认秒数。名字对得上显示名或用户名即可。</p>
+        <p id="vip-hint" class="vip-hint">名单里的人单独计时。私聊按这里的秒数放音乐，未处理的消息按这里的秒数打 FaceTime。其他人仍用上面的默认秒数。名字对得上显示名或用户名即可。</p>
         <form id="vip-form" class="alert-form vip-form">
-          <label>名字 <input id="vip-name" name="name" type="text" maxlength="80" required placeholder="显示名或用户名"></label>
-          <label>音乐 <input id="vip-music" name="music_after_seconds" type="number" min="1" max="86400" value="120" required> 秒</label>
-          <label>FaceTime <input id="vip-facetime" name="facetime_after_seconds" type="number" min="1" max="86400" value="300" required> 秒</label>
-          <button type="submit">添加</button>
+          <label><span data-i18n="name">名字</span> <input id="vip-name" name="name" type="text" maxlength="80" required data-i18n-placeholder="namePlaceholder" placeholder="显示名或用户名"></label>
+          <label><span data-i18n="sound">音乐</span> <input id="vip-music" name="music_after_seconds" type="number" min="1" max="86400" value="120" required> <span data-i18n="seconds">秒</span></label>
+          <label>FaceTime <input id="vip-facetime" name="facetime_after_seconds" type="number" min="1" max="86400" value="300" required> <span data-i18n="seconds">秒</span></label>
+          <button type="submit" data-i18n="add">添加</button>
           <span id="vip-note" class="alert-note"></span>
         </form>
         <div id="vips" class="list"></div>
@@ -55,7 +102,7 @@
 
     <section class="board">
       <div class="section-head">
-        <h2>需要处理</h2>
+        <h2 data-i18n="attention">需要处理</h2>
         <span id="attention-count" class="count">0</span>
       </div>
       <div id="attention" class="list"></div>
@@ -63,7 +110,7 @@
 
     <section class="board">
       <div class="section-head">
-        <h2>稍后提醒</h2>
+        <h2 data-i18n="snooze">稍后提醒</h2>
         <span id="snoozed-count" class="count">0</span>
       </div>
       <div id="snoozed" class="list"></div>
@@ -71,11 +118,12 @@
 
     <section class="board muted">
       <div class="section-head">
-        <h2>最近已处理</h2>
+        <h2 data-i18n="handled">最近已处理</h2>
       </div>
       <div id="handled" class="list"></div>
     </section>
   </main>
-  <script src="/static/app.js?v=callnote"></script>
+  <script src="/static/i18n.js?v=ui10"></script>
+  <script src="/static/app.js?v=ui10"></script>
 </body>
 </html>

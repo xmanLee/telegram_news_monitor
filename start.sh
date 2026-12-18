@@ -16,7 +16,7 @@ fi
 is_this_app() {
   local cmd="$1"
   [[ "$cmd" == *cursor-agent* || "$cmd" == *start.sh* ]] && return 1
-  [[ "$cmd" == *bin/telegram-news-monitor* || "$cmd" == *telegram_news_monitor.main* || "$cmd" == *-m\ telegram_news_monitor* ]]
+  [[ "$cmd" == *bin/telegram-news-monitor* || "$cmd" == *telegram-news-monitor-desktop* || "$cmd" == *telegram_news_monitor.main* || "$cmd" == *telegram_news_monitor.desktop* || "$cmd" == *-m\ telegram_news_monitor* ]]
 }
 
 stop_pid() {

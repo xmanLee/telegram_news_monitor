@@ -25,7 +25,7 @@ from telegram_news_monitor.notify import MacNotifier
 from telegram_news_monitor.reminders import _alert_seconds, reminder_loop, sync_private_music
 from telegram_news_monitor.state import AppState
 from telegram_news_monitor.store import Store
-from telegram_news_monitor.vip import match_key
+from telegram_news_monitor.vip import allowed_when_vip_only, match_key
 
 log = logging.getLogger("telegram_news_monitor.monitor")
 
@@ -342,9 +342,12 @@ async def _monitor_once(settings: Settings, store: Store, state: AppState, stop:
 
         @client.on(events.NewMessage(outgoing=True))
         async def on_outgoing(event):
-            if not settings.auto_handle_on_reply or event.message.action:
+            if event.message.action:
                 return
             ts = int(event.message.date.timestamp())
+            store.note_outgoing(event.chat_id, ts)
+            if not settings.auto_handle_on_reply:
+                return
             handled = store.handle_chat_before(event.chat_id, ts)
             if handled:
                 log.info("你已回复 chat %s，标为已处理 %s 条", event.chat_id, len(handled))
@@ -431,8 +434,13 @@ async def ingest_entity_incoming(
         chat_id = utils.get_peer_id(entity)
     except Exception:
         return 0
-    async for message in client.iter_messages(entity, limit=limit):
-        if getattr(message, "out", False) or message.action:
+    messages = [message async for message in client.iter_messages(entity, limit=limit)]
+    for message in reversed(messages):
+        if message.action:
+            continue
+        if getattr(message, "out", False):
+            if message.date is not None:
+                store.note_outgoing(chat_id, int(message.date.timestamp()))
             continue
         if cutoff is not None:
             date = message.date
@@ -543,6 +551,30 @@ async def ingest_message(
     sender_name = display_name(sender)
     chat_title = sender_name if kind == "private" else display_name(chat)
     username = getattr(sender if kind == "private" else chat, "username", None)
+    sender_username = getattr(sender, "username", None)
+    if not allowed_when_vip_only(
+        {
+            "sender_name": sender_name,
+            "chat_title": chat_title,
+            "username": username or sender_username,
+        },
+        store.list_vips(),
+        store.vip_only(),
+    ) and not allowed_when_vip_only(
+        {
+            "sender_name": sender_name,
+            "chat_title": chat_title,
+            "username": sender_username,
+        },
+        store.list_vips(),
+        store.vip_only(),
+    ):
+        log.info("只监控 VIP，已忽略 %s / %s", chat_title, sender_name)
+        return False
+    received_at = int(message.date.timestamp())
+    if store.in_active_chat(chat_id, received_at):
+        log.info("正在聊天，3 分钟内的回复不提醒：%s / %s", chat_title, sender_name)
+        return False
     inserted = store.add_message(
         chat_id=chat_id,
         message_id=message.id,
@@ -552,7 +584,7 @@ async def ingest_message(
         sender_id=getattr(sender, "id", None),
         username=username,
         preview=preview_of(message),
-        received_at=int(message.date.timestamp()),
+        received_at=received_at,
     )
     if inserted:
         log.info("新的待处理消息：%s / %s", chat_title, sender_name)
@@ -631,8 +663,13 @@ async def backfill_unread(
             kind = "private" if dialog.is_user else "group"
             entity = dialog.entity
             chat_id = utils.get_peer_id(entity)
-            async for message in client.iter_messages(entity, limit=limit):
-                if getattr(message, "out", False) or message.action:
+            messages = [message async for message in client.iter_messages(entity, limit=limit)]
+            for message in reversed(messages):
+                if message.action:
+                    continue
+                if getattr(message, "out", False):
+                    if message.date is not None:
+                        store.note_outgoing(chat_id, int(message.date.timestamp()))
                     continue
                 if (
                     not forced

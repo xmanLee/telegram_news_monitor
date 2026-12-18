@@ -17,6 +17,129 @@ const vipNote = document.querySelector("#vip-note");
 const vipList = document.querySelector("#vips");
 const vipBody = document.querySelector("#vip-body");
 const vipToggle = document.querySelector("#vip-toggle");
+const vipNames = document.querySelector("#vip-names");
+const vipOnlyInput = document.querySelector("#vip-only");
+const chatGraceInput = document.querySelector("#chat-grace");
+const chatGraceSeconds = document.querySelector("#chat-grace-seconds");
+const vipHint = document.querySelector("#vip-hint");
+const LANGS = ["zh", "en", "th", "vi"];
+const THEMES = ["blue", "teal", "violet", "rose", "amber"];
+const LANG_LABEL = { zh: "中", en: "EN", th: "ไทย", vi: "Việt" };
+const THEME_KEY = { blue: "themeBlue", teal: "themeTeal", violet: "themeViolet", rose: "themeRose", amber: "themeAmber" };
+const SWATCH = { blue: "#1d6fe8", teal: "#0f9f78", violet: "#7c3aed", rose: "#e11d48", amber: "#d97706" };
+const LOCALES = { zh: "zh-CN", en: "en-GB", th: "th-TH", vi: "vi-VN" };
+let lang = LANGS.includes(localStorage.getItem("ui-lang")) ? localStorage.getItem("ui-lang") : "zh";
+let theme = THEMES.includes(localStorage.getItem("ui-theme")) ? localStorage.getItem("ui-theme") : "blue";
+let mode = localStorage.getItem("ui-mode") === "night" ? "night" : "day";
+
+function t(key, vars) {
+  const pack = I18N[lang] || I18N.zh;
+  let text = pack[key] ?? I18N.zh[key] ?? key;
+  if (vars) {
+    for (const [name, value] of Object.entries(vars)) {
+      text = text.split(`{${name}}`).join(String(value));
+    }
+  }
+  return text;
+}
+
+function applyChrome() {
+  document.documentElement.lang = LOCALES[lang] || "zh-CN";
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.dataset.mode = mode;
+  document.querySelectorAll("[data-i18n]").forEach((node) => {
+    node.textContent = t(node.dataset.i18n);
+  });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((node) => {
+    node.placeholder = t(node.dataset.i18nPlaceholder);
+  });
+  document.querySelectorAll("[data-i18n-aria]").forEach((node) => {
+    node.setAttribute("aria-label", t(node.dataset.i18nAria));
+  });
+  document.querySelectorAll("#modes button").forEach((node) => {
+    node.classList.toggle("on", node.dataset.mode === mode);
+  });
+  const langValue = document.querySelector("#lang-value");
+  if (langValue) langValue.textContent = LANG_LABEL[lang] || LANG_LABEL.zh;
+  document.querySelectorAll("#langs [data-lang]").forEach((node) => {
+    const on = node.dataset.lang === lang;
+    node.classList.toggle("on", on);
+    node.setAttribute("aria-selected", String(on));
+  });
+  const themeValue = document.querySelector("#theme-value");
+  if (themeValue) themeValue.textContent = t(THEME_KEY[theme] || "themeBlue");
+  const themeDot = document.querySelector("#theme-dot");
+  if (themeDot) themeDot.style.setProperty("--swatch", SWATCH[theme] || SWATCH.blue);
+  document.querySelectorAll("#themes [data-theme]").forEach((node) => {
+    const on = node.dataset.theme === theme;
+    node.classList.toggle("on", on);
+    node.setAttribute("aria-selected", String(on));
+  });
+  if (vipBody) {
+    const folded = vipBody.classList.contains("hidden");
+    vipToggle.textContent = folded ? t("expand") : t("fold");
+  }
+  if (vipHint && vipOnlyInput) {
+    vipHint.textContent = vipOnlyInput.checked ? t("vipHintOnly") : t("vipHint");
+  }
+}
+
+applyChrome();
+
+function closeMenus() {
+  document.querySelectorAll(".menu").forEach((menu) => {
+    const list = menu.querySelector(".menu-list");
+    const button = menu.querySelector(".menu-btn");
+    if (list) list.hidden = true;
+    if (button) button.setAttribute("aria-expanded", "false");
+  });
+}
+
+document.querySelectorAll(".menu-btn").forEach((button) => {
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const list = button.parentElement.querySelector(".menu-list");
+    const willOpen = list.hidden;
+    closeMenus();
+    list.hidden = !willOpen;
+    button.setAttribute("aria-expanded", String(willOpen));
+  });
+});
+
+document.addEventListener("click", closeMenus);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeMenus();
+});
+
+document.querySelector("#themes").addEventListener("click", (event) => {
+  const button = event.target.closest("#themes [data-theme]");
+  if (!button) return;
+  theme = button.dataset.theme;
+  localStorage.setItem("ui-theme", theme);
+  applyChrome();
+  closeMenus();
+});
+
+document.querySelector("#modes").addEventListener("click", (event) => {
+  const button = event.target.closest("#modes [data-mode]");
+  if (!button) return;
+  mode = button.dataset.mode;
+  localStorage.setItem("ui-mode", mode);
+  applyChrome();
+});
+
+document.querySelector("#langs").addEventListener("click", (event) => {
+  const button = event.target.closest("#langs [data-lang]");
+  if (!button) return;
+  closeMenus();
+  if (button.dataset.lang === lang) return;
+  lang = button.dataset.lang;
+  localStorage.setItem("ui-lang", lang);
+  applyChrome();
+  lastVips = "";
+  lastPaint = "";
+  refresh().catch((error) => console.error(error));
+});
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -25,17 +148,34 @@ function el(tag, className, text) {
   return node;
 }
 
+function iconButton(className, label, paths) {
+  const button = el("button", `icon ${className}`.trim());
+  button.type = "button";
+  button.setAttribute("aria-label", label);
+  button.title = label;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of paths) {
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  button.append(svg);
+  return button;
+}
+
 function formatTime(ts) {
-  return new Date(ts * 1000).toLocaleString("zh-CN", { hour12: false });
+  return new Date(ts * 1000).toLocaleString(LOCALES[lang] || "zh-CN", { hour12: false });
 }
 
 function age(ts) {
   const minutes = Math.max(0, Math.round((Date.now() / 1000 - ts) / 60));
-  if (minutes < 1) return "刚刚";
-  if (minutes < 60) return `${minutes} 分钟前`;
+  if (minutes < 1) return t("justNow");
+  if (minutes < 60) return t("minutesAgo", { n: minutes });
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} 小时前`;
-  return `${Math.round(hours / 24)} 天前`;
+  if (hours < 24) return t("hoursAgo", { n: hours });
+  return t("daysAgo", { n: Math.round(hours / 24) });
 }
 
 function canOpen(item) {
@@ -44,9 +184,9 @@ function canOpen(item) {
 }
 
 function kindLabel(type) {
-  if (type === "private") return "私聊";
-  if (type === "group") return "群组";
-  return "频道";
+  if (type === "private") return t("private");
+  if (type === "group") return t("group");
+  return t("channel");
 }
 
 function vipKey(value) {
@@ -84,44 +224,44 @@ function card(item, mode) {
   const ageSeconds = Date.now() / 1000 - item.received_at;
   if (mode === "attention" && item.chat_type === "private" && ageSeconds >= musicAfter) {
     const minutes = Math.round(musicAfter / 60);
-    tags.append(el("span", "tag music", `超过 ${minutes} 分钟`));
+    tags.append(el("span", "tag music", t("overMinutes", { n: minutes })));
   }
   const callAfter = vip ? vip.facetime_after_seconds : (latestStatus.facetime_after_seconds || 900);
   if (mode === "attention" && latestStatus.facetime_enabled && ageSeconds >= callAfter) {
-    tags.append(el("span", "tag call", "将拨打 FaceTime"));
+    tags.append(el("span", "tag call", t("willCall")));
   }
   if (mode === "attention" && item.remind_count > 0) {
-    tags.append(el("span", "tag", `已提醒 ${item.remind_count} 次`));
+    tags.append(el("span", "tag", t("reminded", { n: item.remind_count })));
   }
   if (tags.childNodes.length) top.append(tags);
   if (mode === "snoozed" && item.snooze_until) {
-    top.append(el("span", "tag", `到 ${formatTime(item.snooze_until)}`));
+    top.append(el("span", "tag", t("until", { time: formatTime(item.snooze_until) })));
   }
   node.append(top);
-  node.append(el("p", "preview", item.preview || "[空消息]"));
+  node.append(el("p", "preview", item.preview || t("emptyMessage")));
 
   const actions = el("div", "actions");
   if (canOpen(item)) {
-    const open = el("button", "link", "在 Telegram Lite 中打开");
+    const open = el("button", "link", t("openLite"));
     open.addEventListener("click", () => act("/api/messages/open", item));
     actions.append(open);
   }
   if (mode === "handled") {
-    const reopen = el("button", "", "重新标为待处理");
+    const reopen = el("button", "", t("reopen"));
     reopen.addEventListener("click", () => act("/api/messages/reopen", item));
     actions.append(reopen);
   } else {
-    const done = el("button", "primary", "已处理");
+    const done = el("button", "primary", t("markHandled"));
     done.addEventListener("click", () => act("/api/messages/handle", item));
     actions.append(done);
     for (const minutes of [15, 60]) {
-      const snooze = el("button", "", minutes === 15 ? "15 分钟后再说" : "1 小时后再说");
+      const snooze = el("button", "", minutes === 15 ? t("later15") : t("later60"));
       snooze.addEventListener("click", () => act("/api/messages/snooze", item, { minutes }));
       actions.append(snooze);
     }
     const person = item.sender_name || item.chat_title;
     if (person && !vip) {
-      const addVip = el("button", "", "设为 VIP");
+      const addVip = el("button", "", t("makeVip"));
       addVip.addEventListener("click", () => fillVipName(person));
       actions.append(addVip);
     }
@@ -165,13 +305,15 @@ async function refresh() {
   renderFaceTime(status);
   renderAlertInputs(status);
   renderVips(status.vips || []);
-  fill(attentionEl, inbox.attention, "attention", "没有待处理消息。");
-  fill(snoozedEl, inbox.snoozed, "snoozed", "没有被推迟的消息。");
-  fill(handledEl, inbox.handled, "handled", "还没有处理记录。");
+  renderVipOnly(status);
+  renderChatGrace(status);
+  fill(attentionEl, inbox.attention, "attention", t("emptyAttention"));
+  fill(snoozedEl, inbox.snoozed, "snoozed", t("emptySnooze"));
+  fill(handledEl, inbox.handled, "handled", t("emptyHandled"));
   document.querySelector("#attention-count").textContent = String(inbox.attention.length);
   document.querySelector("#snoozed-count").textContent = String(inbox.snoozed.length);
   const pending = inbox.attention.length;
-  document.title = pending ? `(${pending}) Telegram 待处理` : "Telegram 待处理";
+  document.title = pending ? `(${pending}) ${t("title")}` : t("title");
 }
 
 const alertButton = alertForm.querySelector("button");
@@ -234,20 +376,80 @@ alertForm.addEventListener("submit", async (event) => {
     lastPaint = "";
     await refresh();
   } catch (error) {
-    alertNote.textContent = "保存失败";
+    alertNote.textContent = t("saveFailed");
     console.error(error);
     syncAlertButton();
   }
 });
 
+function renderChatGrace(status) {
+  chatGraceInput.checked = Boolean(status.chat_grace);
+  if (document.activeElement !== chatGraceSeconds && status.chat_grace_seconds) {
+    chatGraceSeconds.value = status.chat_grace_seconds;
+  }
+}
+
+async function saveChatGrace() {
+  const seconds = Number(chatGraceSeconds.value);
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 86400) {
+    alertNote.textContent = t("saveFailed");
+    return;
+  }
+  alertNote.textContent = "";
+  await post("/api/chat-grace", { enabled: chatGraceInput.checked, seconds });
+}
+
+chatGraceInput.addEventListener("change", async () => {
+  try {
+    await saveChatGrace();
+  } catch (error) {
+    chatGraceInput.checked = !chatGraceInput.checked;
+    alertNote.textContent = errorMessage(error);
+  }
+});
+
+chatGraceSeconds.addEventListener("change", async () => {
+  try {
+    await saveChatGrace();
+  } catch (error) {
+    alertNote.textContent = errorMessage(error);
+  }
+});
+
+function renderVipOnly(status) {
+  vipOnlyInput.checked = Boolean(status.vip_only);
+  vipHint.textContent = vipOnlyInput.checked ? t("vipHintOnly") : t("vipHint");
+}
+
+vipOnlyInput.addEventListener("change", async () => {
+  vipHint.textContent = vipOnlyInput.checked ? t("vipHintOnly") : t("vipHint");
+  try {
+    await post("/api/vip-only", { enabled: vipOnlyInput.checked });
+    lastPaint = "";
+    await refresh();
+  } catch (error) {
+    vipOnlyInput.checked = !vipOnlyInput.checked;
+    vipHint.textContent = vipOnlyInput.checked ? t("vipHintOnly") : t("vipHint");
+    vipNote.textContent = errorMessage(error);
+  }
+});
+
+function renderVipNames(vips) {
+  const names = (vips || []).map((vip) => vip.name).filter(Boolean);
+  vipNames.replaceChildren(...names.map((name) => el("span", "vip-name", name)));
+  const folded = vipBody.classList.contains("hidden");
+  vipNames.classList.toggle("hidden", !folded || !names.length);
+}
+
 function renderVips(vips) {
+  renderVipNames(vips);
   const key = JSON.stringify(vips);
   const editing = vipList.contains(document.activeElement);
   if (editing || key === lastVips) return;
   lastVips = key;
   vipList.replaceChildren();
   if (!vips.length) {
-    vipList.append(el("p", "empty", "还没有 VIP。填上面的名字和秒数即可添加。"));
+    vipList.append(el("p", "empty", t("emptyVips")));
     return;
   }
   for (const vip of vips) vipList.append(vipRow(vip));
@@ -259,23 +461,25 @@ function vipRow(vip) {
   name.type = "text";
   name.maxLength = 80;
   name.value = vip.name;
-  name.setAttribute("aria-label", "VIP 名字");
+  name.setAttribute("aria-label", t("ariaVipName"));
   const music = document.createElement("input");
   music.type = "number";
   music.min = "1";
   music.max = "86400";
   music.value = vip.music_after_seconds;
-  music.setAttribute("aria-label", "音乐秒数");
+  music.setAttribute("aria-label", t("ariaMusic"));
   const facetime = document.createElement("input");
   facetime.type = "number";
   facetime.min = "1";
   facetime.max = "86400";
   facetime.value = vip.facetime_after_seconds;
-  facetime.setAttribute("aria-label", "FaceTime 秒数");
-  const save = el("button", "", "保存");
-  save.type = "button";
-  const remove = el("button", "danger", "删除");
-  remove.type = "button";
+  facetime.setAttribute("aria-label", t("ariaCall"));
+  const save = iconButton("", t("save"), ["M20 6 9 17l-5-5"]);
+  const remove = iconButton("danger", t("delete"), [
+    "M4 7h16",
+    "M9 7V5h6v2",
+    "M7 7l1 13h8l1-13",
+  ]);
   const note = el("span", "alert-note", "");
 
   function dirty() {
@@ -321,15 +525,16 @@ function vipRow(vip) {
     }
   });
   sync();
-  row.append(name, el("span", "", "音乐"), music, el("span", "", "秒"), el("span", "", "FaceTime"), facetime, el("span", "", "秒"), save, remove, note);
+  row.append(name, el("span", "", t("sound")), music, el("span", "", t("seconds")), el("span", "", "FaceTime"), facetime, el("span", "", t("seconds")), save, remove, note);
   return row;
 }
 
 function setVipFolded(folded) {
   vipBody.classList.toggle("hidden", folded);
-  vipToggle.textContent = folded ? "展开" : "折叠";
+  vipToggle.textContent = folded ? t("expand") : t("fold");
   vipToggle.setAttribute("aria-expanded", String(!folded));
   localStorage.setItem("vip-folded", folded ? "1" : "0");
+  vipNames.classList.toggle("hidden", !folded || !vipNames.childElementCount);
 }
 
 vipToggle.addEventListener("click", () => {
@@ -374,7 +579,7 @@ function errorMessage(error) {
   } catch (ignored) {
     // 接口有时直接返回文本。
   }
-  return text || "保存失败";
+  return text || t("saveFailed");
 }
 
 async function request(url, method, body) {
@@ -393,19 +598,19 @@ function renderFaceTime(status) {
   }
   facetimeButton.classList.remove("hidden");
   if (!facetimeButton.disabled) {
-    facetimeButton.textContent = `语音通话 ${status.facetime_label}`;
+    facetimeButton.textContent = t("voiceCall", { label: status.facetime_label });
   }
 }
 
 facetimeButton.addEventListener("click", async () => {
   facetimeButton.disabled = true;
-  facetimeButton.textContent = "正在拨打语音…";
+  facetimeButton.textContent = t("calling");
   try {
     await post("/api/facetime", {});
-    facetimeButton.textContent = "已发起通话";
+    facetimeButton.textContent = t("called");
     callNote.textContent = "";
   } catch (error) {
-    facetimeButton.textContent = "拨打失败";
+    facetimeButton.textContent = t("callFailed");
     callNote.textContent = errorMessage(error);
     console.error(error);
   }
@@ -417,7 +622,7 @@ facetimeButton.addEventListener("click", async () => {
 });
 
 function renderLogin(status) {
-  statusEl.textContent = "等待登录";
+  statusEl.textContent = t("waitLogin");
   setupEl.classList.remove("hidden");
   setupEl.replaceChildren();
   const form = document.createElement("form");
@@ -426,23 +631,23 @@ function renderLogin(status) {
   const button = el("button", "primary", "");
   button.type = "submit";
   if (status.telegram === "need_phone") {
-    setupEl.append(el("p", "", "填写登录 Telegram 的手机号。验证码会发到 Telegram 官方对话。"));
+    setupEl.append(el("p", "", t("needPhone")));
     input.placeholder = "+8613800138000";
     input.autocomplete = "tel";
-    button.textContent = "发送验证码";
+    button.textContent = t("sendCode");
   } else if (status.telegram === "need_code") {
-    const hint = status.phone_hint ? `已发给 ${status.phone_hint}。` : "";
-    setupEl.append(el("p", "", `${hint}打开 Telegram，查看官方账号发来的登录码，填在这里。`));
-    input.placeholder = "验证码";
+    const hint = status.phone_hint ? t("sentTo", { phone: status.phone_hint }) : "";
+    setupEl.append(el("p", "", `${hint}${t("needCode")}`));
+    input.placeholder = t("code");
     input.autocomplete = "one-time-code";
     input.inputMode = "numeric";
-    button.textContent = "登录";
+    button.textContent = t("login");
   } else {
-    setupEl.append(el("p", "", "这个账号开了两步验证。请填写你的云密码。"));
-    input.placeholder = "两步验证密码";
+    setupEl.append(el("p", "", t("needPassword")));
+    input.placeholder = t("password");
     input.type = "password";
     input.autocomplete = "current-password";
-    button.textContent = "确认";
+    button.textContent = t("confirm");
   }
   if (status.error) setupEl.append(el("p", "warn", status.error));
   form.append(input, button);
@@ -487,13 +692,13 @@ function renderStatus(status) {
   setupEl.replaceChildren();
   if (status.telegram === "ready") {
     statusEl.classList.add("ready");
-    statusEl.textContent = `监听中 · ${status.me_name || "已登录"}`;
+    statusEl.textContent = t("listening", { name: status.me_name || t("loggedIn") });
     setupEl.classList.add("hidden");
     setupEl.replaceChildren();
     return;
   }
   if (status.telegram === "connecting") {
-    statusEl.textContent = "正在登录 Telegram…";
+    statusEl.textContent = t("connecting");
     return;
   }
   if (status.telegram === "need_phone" || status.telegram === "need_code" || status.telegram === "need_password") {
@@ -502,39 +707,37 @@ function renderStatus(status) {
   }
   if (status.telegram === "error") {
     statusEl.classList.add("error");
-    statusEl.textContent = "Telegram 连接失败";
+    statusEl.textContent = t("connectFailed");
     setupEl.classList.remove("hidden");
-    setupEl.append(el("p", "", status.error || "请查看终端里的登录提示。"));
-    setupEl.append(el("p", "", "这份登录已经失效。重新登录会清掉本机旧登录，然后用手机号再登一次。"));
-    const retry = el("button", "primary", "重新登录");
+    setupEl.append(el("p", "", status.error || t("seeTerminal")));
+    setupEl.append(el("p", "", t("loginExpired")));
+    const retry = el("button", "primary", t("relogin"));
     retry.type = "button";
     retry.addEventListener("click", async () => {
       retry.disabled = true;
-      retry.textContent = "正在准备登录…";
+      retry.textContent = t("preparing");
       try {
         await post("/api/login/retry", {});
         lastPaint = "";
         await refresh();
       } catch (error) {
         retry.disabled = false;
-        retry.textContent = "重新登录";
+        retry.textContent = t("relogin");
         console.error(error);
       }
     });
     setupEl.append(retry);
     return;
   }
-  statusEl.textContent = "尚未连接 Telegram";
+  statusEl.textContent = t("notConnected");
   setupEl.classList.remove("hidden");
-  setupEl.append(
-    el("p", "", "收件箱已经可以打开。要开始监听你自己收到的消息，还需要本机的 Telegram 应用凭证。"),
-  );
+  setupEl.append(el("p", "", t("needCreds")));
   const list = document.createElement("ol");
-  list.append(el("li", "", "用你的手机号打开 my.telegram.org，创建一个应用，记下 api_id 和 api_hash。"));
-  list.append(el("li", "", "把项目里的 .env.example 复制为 .env，填入这两项。"));
-  list.append(el("li", "", "重新运行程序。第一次在这个页面填写手机号和验证码，之后会记住本机登录。"));
+  list.append(el("li", "", t("step1")));
+  list.append(el("li", "", t("step2")));
+  list.append(el("li", "", t("step3")));
   setupEl.append(list);
-  const link = el("a", "", "打开 my.telegram.org");
+  const link = el("a", "", t("openSite"));
   link.href = "https://my.telegram.org";
   link.target = "_blank";
   link.rel = "noreferrer";
@@ -549,7 +752,7 @@ refresh().catch((error) => {
   console.error(error);
   if (statusEl.classList.contains("ready")) return;
   statusEl.classList.add("error");
-  statusEl.textContent = "本地页面加载失败";
+  statusEl.textContent = t("pageFailed");
 });
 setInterval(() => {
   refresh().catch((error) => console.error(error));

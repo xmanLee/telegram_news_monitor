@@ -1,0 +1,5 @@
+#!/bin/bash
+MACOS="$(cd -P "$(dirname "$0")" && pwd)"
+ROOT="$(cd -P "$MACOS/../../.." && pwd)"
+cd "$ROOT"
+exec "$ROOT/.venv/bin/telegram-news-monitor-desktop"

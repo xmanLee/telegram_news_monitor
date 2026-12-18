@@ -5,7 +5,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from telegram_news_monitor.vip import match_key, normalize_name
+from telegram_news_monitor.vip import allowed_when_vip_only, match_key, normalize_name
 
 
 class Store:
@@ -54,6 +54,22 @@ class Store:
                 name TEXT NOT NULL,
                 music_after_seconds INTEGER NOT NULL,
                 facetime_after_seconds INTEGER NOT NULL
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS prefs (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS outgoing (
+                chat_id INTEGER PRIMARY KEY,
+                sent_at INTEGER NOT NULL
             )
             """
         )
@@ -136,9 +152,9 @@ class Store:
             else:
                 attention.append(item)
         return {
-            "attention": attention,
-            "snoozed": snoozed,
-            "handled": [_row_to_dict(row) for row in handled],
+            "attention": self._visible(attention),
+            "snoozed": self._visible(snoozed),
+            "handled": self._visible([_row_to_dict(row) for row in handled]),
         }
 
     def get(self, chat_id: int, message_id: int) -> dict[str, Any] | None:
@@ -213,7 +229,7 @@ class Store:
                 """,
                 (now - remind_after, now, now - remind_interval),
             ).fetchall()
-        return [_row_to_dict(row) for row in rows]
+        return self._visible([_row_to_dict(row) for row in rows])
 
     def private_overdue(self, now: int, after_seconds: int) -> list[dict[str, Any]]:
         with self._lock:
@@ -243,7 +259,7 @@ class Store:
         sql += " ORDER BY received_at ASC"
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()
-        return [_row_to_dict(row) for row in rows]
+        return self._visible([_row_to_dict(row) for row in rows])
 
     def list_vips(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -255,6 +271,74 @@ class Store:
                 """
             ).fetchall()
         return [_row_to_dict(row) for row in rows]
+
+    def vip_only(self) -> bool:
+        return self._pref("vip_only") == "1"
+
+    def set_vip_only(self, enabled: bool) -> None:
+        self._set_pref("vip_only", "1" if enabled else "0")
+
+    def chat_grace(self) -> bool:
+        return self._pref("chat_grace") == "1"
+
+    def chat_grace_seconds(self) -> int:
+        raw = self._pref("chat_grace_seconds")
+        try:
+            seconds = int(raw)
+        except ValueError:
+            return 180
+        return min(max(seconds, 1), 24 * 60 * 60)
+
+    def set_chat_grace(self, enabled: bool, seconds: int | None = None) -> None:
+        self._set_pref("chat_grace", "1" if enabled else "0")
+        if seconds is not None:
+            self._set_pref("chat_grace_seconds", str(min(max(int(seconds), 1), 24 * 60 * 60)))
+
+    def note_outgoing(self, chat_id: int, sent_at: int) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO outgoing (chat_id, sent_at) VALUES (?, ?)
+                ON CONFLICT(chat_id) DO UPDATE SET sent_at = excluded.sent_at
+                WHERE excluded.sent_at >= outgoing.sent_at
+                """,
+                (chat_id, sent_at),
+            )
+            self._conn.commit()
+
+    def in_active_chat(self, chat_id: int, received_at: int, window: int | None = None) -> bool:
+        if not self.chat_grace():
+            return False
+        if window is None:
+            window = self.chat_grace_seconds()
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT sent_at FROM outgoing WHERE chat_id = ?",
+                (chat_id,),
+            ).fetchone()
+        if row is None:
+            return False
+        sent_at = int(row["sent_at"])
+        return sent_at <= received_at <= sent_at + window
+
+    def _pref(self, key: str) -> str:
+        with self._lock:
+            row = self._conn.execute("SELECT value FROM prefs WHERE key = ?", (key,)).fetchone()
+        return "" if row is None else str(row["value"])
+
+    def _set_pref(self, key: str, value: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
+            self._conn.commit()
+
+    def _visible(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not self.vip_only():
+            return items
+        vips = self.list_vips()
+        return [item for item in items if allowed_when_vip_only(item, vips, True)]
 
     def add_vip(self, name: str, music_after_seconds: int, facetime_after_seconds: int) -> dict[str, Any]:
         display = _vip_name(name)

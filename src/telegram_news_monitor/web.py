@@ -55,6 +55,15 @@ class VipBody(BaseModel):
     facetime_after_seconds: int = Field(ge=1, le=24 * 60 * 60)
 
 
+class VipOnlyBody(BaseModel):
+    enabled: bool
+
+
+class ChatGraceBody(BaseModel):
+    enabled: bool
+    seconds: int = Field(default=180, ge=1, le=24 * 60 * 60)
+
+
 def create_app(store: Store, settings: Settings, state: AppState) -> FastAPI:
     app = FastAPI(title="Telegram 待处理")
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -121,6 +130,9 @@ def create_app(store: Store, settings: Settings, state: AppState) -> FastAPI:
             "facetime_label": mask_label(settings.facetime_target),
             "facetime_after_seconds": _alert_seconds(state)[1],
             "bot_enabled": bool(settings.bot_token and settings.bot_chat_id),
+            "vip_only": store.vip_only(),
+            "chat_grace": store.chat_grace(),
+            "chat_grace_seconds": store.chat_grace_seconds(),
             "vips": store.list_vips(),
         }
         return JSONResponse(body, headers={"Cache-Control": "no-store"})
@@ -217,6 +229,17 @@ def create_app(store: Store, settings: Settings, state: AppState) -> FastAPI:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         sync_private_music(settings, store, state.player, saved["music_after_seconds"])
         return saved
+
+    @app.post("/api/vip-only")
+    def save_vip_only(body: VipOnlyBody):
+        store.set_vip_only(body.enabled)
+        sync_private_music(settings, store, state.player, _alert_seconds(state)[0])
+        return {"vip_only": store.vip_only()}
+
+    @app.post("/api/chat-grace")
+    def save_chat_grace(body: ChatGraceBody):
+        store.set_chat_grace(body.enabled, body.seconds)
+        return {"chat_grace": store.chat_grace(), "chat_grace_seconds": store.chat_grace_seconds()}
 
     @app.get("/api/vips")
     def list_vips():

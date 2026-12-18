@@ -12,6 +12,12 @@ def match_key(value: str) -> str:
     return normalize_name(value).casefold()
 
 
+def allowed_when_vip_only(item: dict, vips: list[dict], vip_only: bool) -> bool:
+    if not vip_only:
+        return True
+    return find_vip(item, vips) is not None
+
+
 def find_vip(item: dict, vips: list[dict]) -> dict | None:
     keys = set()
     for field in ("sender_name", "chat_title", "username"):

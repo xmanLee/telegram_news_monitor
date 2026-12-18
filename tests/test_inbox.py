@@ -26,7 +26,7 @@ from telegram_news_monitor.monitor import (
 from telegram_news_monitor.open_chat import chat_url
 from telegram_news_monitor.reminders import in_quiet_hours, summary
 from telegram_news_monitor.store import Store
-from telegram_news_monitor.vip import find_vip, overdue_items
+from telegram_news_monitor.vip import allowed_when_vip_only, find_vip, overdue_items
 
 
 class _Message:
@@ -222,6 +222,58 @@ class InboxTests(unittest.TestCase):
         self.assertEqual(edited["name"], "Ada Lee")
         self.assertTrue(self.store.delete_vip(saved["id"]))
         self.assertEqual(self.store.list_vips(), [])
+
+    def test_vip_only_ignores_everyone_else(self):
+        sample(self.store, 1, received_at=1_000)
+        self.store.add_message(
+            chat_id=8,
+            message_id=2,
+            chat_title="Bea",
+            chat_type="private",
+            sender_name="Bea",
+            sender_id=4,
+            username="bea",
+            preview="稍后",
+            received_at=1_000,
+        )
+        self.store.add_vip("Ada", 120, 180)
+        self.assertFalse(self.store.vip_only())
+        self.assertEqual(len(self.store.inbox(now=2_000)["attention"]), 2)
+        self.store.set_vip_only(True)
+        self.assertTrue(self.store.vip_only())
+        visible = self.store.inbox(now=2_000)
+        self.assertEqual([item["sender_name"] for item in visible["attention"]], ["Ada"])
+        self.assertEqual(
+            [item["sender_name"] for item in self.store.due_for_reminder(2_000, 300, 900)],
+            ["Ada"],
+        )
+        self.assertEqual(
+            [item["sender_name"] for item in self.store.unsnoozed_pending(2_000)],
+            ["Ada"],
+        )
+        vips = self.store.list_vips()
+        self.assertFalse(allowed_when_vip_only({"sender_name": "Bea", "chat_title": "Bea", "username": "bea"}, vips, True))
+        self.assertTrue(allowed_when_vip_only({"sender_name": "Ada", "chat_title": "群", "username": ""}, vips, True))
+        self.store.set_vip_only(False)
+        self.assertEqual(len(self.store.inbox(now=2_000)["attention"]), 2)
+
+    def test_reply_during_an_active_chat_is_not_a_reminder(self):
+        self.assertFalse(self.store.chat_grace())
+        self.store.note_outgoing(7, 1_000)
+        self.assertFalse(self.store.in_active_chat(7, 1_100))
+        self.store.set_chat_grace(True)
+        self.assertTrue(self.store.chat_grace())
+        self.assertTrue(self.store.in_active_chat(7, 1_000))
+        self.assertTrue(self.store.in_active_chat(7, 1_000 + 180))
+        self.assertFalse(self.store.in_active_chat(7, 1_000 + 181))
+        self.assertFalse(self.store.in_active_chat(8, 1_100))
+        self.store.note_outgoing(7, 900)
+        self.assertTrue(self.store.in_active_chat(7, 1_100))
+        self.assertEqual(self.store.chat_grace_seconds(), 180)
+        self.store.set_chat_grace(True, 60)
+        self.assertEqual(self.store.chat_grace_seconds(), 60)
+        self.assertTrue(self.store.in_active_chat(7, 1_000 + 60))
+        self.assertFalse(self.store.in_active_chat(7, 1_000 + 61))
 
     def test_facetime_waits_fifteen_minutes_and_builds_a_call_url(self):
         sample(self.store, 1, received_at=1_000)

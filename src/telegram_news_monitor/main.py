@@ -17,6 +17,10 @@ log = logging.getLogger("telegram_news_monitor")
 
 
 def main() -> None:
+    serve()
+
+
+def serve(server_box: list | None = None) -> None:
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -35,7 +39,7 @@ def main() -> None:
         state.telegram_status = "connecting"
     app = create_app(store, settings, state)
 
-    async def serve() -> None:
+    async def run() -> None:
         server = uvicorn.Server(
             uvicorn.Config(
                 app,
@@ -44,6 +48,8 @@ def main() -> None:
                 log_level="info",
             )
         )
+        if server_box is not None:
+            server_box.append(server)
         stop = asyncio.Event()
         problem_task = asyncio.create_task(watch_problems(settings, state, stop))
         monitor_task = None
@@ -60,4 +66,4 @@ def main() -> None:
                 await asyncio.gather(monitor_task, return_exceptions=True)
             store.close()
 
-    asyncio.run(serve())
+    asyncio.run(run())
