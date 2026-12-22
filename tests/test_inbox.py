@@ -18,6 +18,7 @@ from telegram_news_monitor.config import Settings
 from telegram_news_monitor.facetime import call_failure_reason, facetime_url, mask_label
 from telegram_news_monitor.monitor import (
     drop_session,
+    folder_is_watched,
     folder_title,
     names_always_watched,
     session_must_drop,
@@ -144,6 +145,13 @@ class InboxTests(unittest.TestCase):
             title = _Title()
         self.assertTrue(names_always_watched(always, folder_title(_Folder())))
         self.assertTrue(should_track(_event(group=True, mentioned=False), always, ("JSYW 技术支持",)))
+        group_title = "发版沟通群 · JSYW 技术支持"
+        self.assertFalse(names_always_watched(settings, group_title, "yw_jssupport"))
+        self.assertFalse(should_track(_event(group=True, mentioned=False), settings, (group_title,)))
+        self.assertTrue(should_track(_event(group=True, mentioned=True), settings, (group_title,)))
+        self.assertFalse(folder_is_watched(settings, group_title))
+        self.assertFalse(folder_is_watched(settings, "JSYW 技术支持"))
+        self.assertTrue(folder_is_watched(settings, "VIP"))
 
     def test_transport_error_keeps_session(self):
         self.assertFalse(session_must_drop("Connection to Telegram failed 5 time(s)"))

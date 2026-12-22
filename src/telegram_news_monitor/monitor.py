@@ -67,6 +67,10 @@ def display_name(entity) -> str:
     return "未知"
 
 
+def folder_is_watched(settings: Settings, title: str) -> bool:
+    return names_always_watched(settings, title) or title in {"重点消息", "重要", "VIP"}
+
+
 def names_always_watched(settings: Settings, *names: object) -> bool:
     wanted = [item for item in settings.watch_always if item]
     if not wanted:
@@ -509,13 +513,7 @@ async def ingest_watch_folders(
             getattr(filt, "pinned_peers", None) or []
         )
         log.info("对话文件夹 %s peers=%s", title or type(filt).__name__, len(peers))
-        watched_folder = (
-            names_always_watched(settings, title)
-            or "jsyw" in title.casefold()
-            or "技术支持" in title
-            or title in {"重点消息", "重要", "VIP"}
-        )
-        if not watched_folder:
+        if not folder_is_watched(settings, title):
             continue
         log.info("回补文件夹 %s", title)
         seen: set[int] = set()
