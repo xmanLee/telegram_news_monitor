@@ -68,7 +68,7 @@ def load_settings() -> Settings:
     watch_groups = os.getenv("WATCH_GROUPS", "mentions").strip().lower() or "mentions"
     if watch_groups not in {"off", "mentions", "all"}:
         raise ValueError("WATCH_GROUPS 只能是 off、mentions 或 all")
-    always_raw = os.getenv("WATCH_ALWAYS", "JSYW 技术支持,yw_jssupport")
+    always_raw = os.getenv("WATCH_ALWAYS", "")
     watch_always = tuple(part.strip() for part in always_raw.split(",") if part.strip())
 
     return Settings(
