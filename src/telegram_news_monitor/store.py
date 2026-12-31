@@ -165,6 +165,30 @@ class Store:
             ).fetchone()
         return _row_to_dict(row) if row else None
 
+    def handle_merge_notices(self, now: int) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT * FROM messages
+                WHERE status = 'pending'
+                  AND chat_type = 'group'
+                  AND instr(lower(preview), 'code branch merge') > 0
+                """
+            ).fetchall()
+            if rows:
+                self._conn.execute(
+                    """
+                    UPDATE messages
+                    SET status = 'handled', handled_at = ?, snooze_until = NULL
+                    WHERE status = 'pending'
+                      AND chat_type = 'group'
+                      AND instr(lower(preview), 'code branch merge') > 0
+                    """,
+                    (now,),
+                )
+                self._conn.commit()
+        return [_row_to_dict(row) for row in rows]
+
     def mark_handled(self, chat_id: int, message_id: int, now: int) -> bool:
         return self._update(
             """

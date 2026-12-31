@@ -16,6 +16,7 @@ from telegram_news_monitor.bot_forward import refresh_bot_messages
 from telegram_news_monitor.facetime import FaceTimeCaller, mask_label
 from telegram_news_monitor.open_chat import chat_url, open_in_lite
 from telegram_news_monitor.alerts import _bounded
+from telegram_news_monitor.monitor import ReplyUnavailable, clean_reply_text, send_chat_reply
 from telegram_news_monitor.reminders import _alert_seconds, sync_private_music
 from telegram_news_monitor.state import AppState
 from telegram_news_monitor.store import Store
@@ -30,6 +31,10 @@ class MessageRef(BaseModel):
 
 class SnoozeRequest(MessageRef):
     minutes: int = Field(ge=1, le=60 * 24 * 14)
+
+
+class ReplyBody(MessageRef):
+    text: str = Field(min_length=1, max_length=4000)
 
 
 class PhoneBody(BaseModel):
@@ -189,6 +194,27 @@ def create_app(store: Store, settings: Settings, state: AppState) -> FastAPI:
             raise HTTPException(status_code=409, detail="没有找到 Telegram Lite") from exc
         except subprocess.CalledProcessError as exc:
             raise HTTPException(status_code=409, detail="无法打开 Telegram Lite") from exc
+        return {"ok": True}
+
+    @app.post("/api/messages/reply")
+    async def reply_message(body: ReplyBody):
+        item = store.get(body.chat_id, body.message_id)
+        if item is None or item.get("status") != "pending":
+            raise HTTPException(status_code=404, detail="找不到这条待处理消息")
+        try:
+            text = clean_reply_text(body.text)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        try:
+            await send_chat_reply(state.client, body.chat_id, body.message_id, text)
+        except ReplyUnavailable as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        now = int(time.time())
+        store.note_outgoing(body.chat_id, now)
+        handled = store.handle_chat_before(body.chat_id, now)
+        if handled:
+            await refresh_bot_messages(settings, handled, handled=True)
+        sync_private_music(settings, store, state.player, _alert_seconds(state)[0])
         return {"ok": True}
 
     @app.post("/api/messages/handle")

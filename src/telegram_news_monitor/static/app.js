@@ -239,6 +239,7 @@ function card(item, mode) {
   }
   node.append(top);
   node.append(el("p", "preview", item.preview || t("emptyMessage")));
+  if (mode !== "handled") node.append(replyForm(item));
 
   const actions = el("div", "actions");
   if (canOpen(item)) {
@@ -275,6 +276,81 @@ async function act(url, item, extra = {}) {
   await refresh();
 }
 
+function replyKey(item) {
+  return `${item.chat_id}:${item.message_id}`;
+}
+
+function replyForm(item) {
+  const key = replyKey(item);
+  const form = el("form", "reply");
+  const input = document.createElement("input");
+  input.className = "reply-input";
+  input.type = "text";
+  input.maxLength = 4000;
+  input.placeholder = t("replyPlaceholder");
+  input.setAttribute("aria-label", t("reply"));
+  input.dataset.key = key;
+  input.value = replyDrafts.get(key) || "";
+  input.autocomplete = "off";
+  const send = el("button", "primary", t("reply"));
+  send.type = "submit";
+  const note = el("p", "reply-note", "");
+  input.addEventListener("input", () => {
+    replyDrafts.set(key, input.value);
+    note.textContent = "";
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (!text) {
+      note.textContent = t("replyEmpty");
+      return;
+    }
+    send.disabled = true;
+    input.disabled = true;
+    send.textContent = t("replySending");
+    try {
+      await post("/api/messages/reply", {
+        chat_id: item.chat_id,
+        message_id: item.message_id,
+        text,
+      });
+      replyDrafts.delete(key);
+      lastPaint = "";
+      await refresh();
+    } catch (error) {
+      note.textContent = errorMessage(error);
+      send.disabled = false;
+      input.disabled = false;
+      send.textContent = t("reply");
+      input.focus();
+    }
+  });
+  form.append(input, send, note);
+  return form;
+}
+
+function captureReplyFocus() {
+  document.querySelectorAll(".reply-input").forEach((input) => {
+    if (input.dataset.key) replyDrafts.set(input.dataset.key, input.value);
+  });
+  const active = document.activeElement;
+  if (!active || !active.classList.contains("reply-input") || !active.dataset.key) return null;
+  return { key: active.dataset.key, start: active.selectionStart, end: active.selectionEnd };
+}
+
+function restoreReplyFocus(saved) {
+  if (!saved || typeof CSS === "undefined" || !CSS.escape) return;
+  const input = document.querySelector(`.reply-input[data-key="${CSS.escape(saved.key)}"]`);
+  if (!input) return;
+  input.focus();
+  const end = input.value.length;
+  input.setSelectionRange(
+    Math.min(saved.start ?? end, end),
+    Math.min(saved.end ?? end, end),
+  );
+}
+
 function fill(container, items, mode, emptyText) {
   container.replaceChildren();
   if (!items.length) {
@@ -287,6 +363,7 @@ function fill(container, items, mode, emptyText) {
 let lastPaint = "";
 let latestStatus = { private_music_after_seconds: 600, facetime_after_seconds: 900, facetime_enabled: false, vips: [] };
 let lastVips = "";
+const replyDrafts = new Map();
 
 async function refresh() {
   const [status, inbox] = await Promise.all([
@@ -307,9 +384,11 @@ async function refresh() {
   renderVips(status.vips || []);
   renderVipOnly(status);
   renderChatGrace(status);
+  const replyFocus = captureReplyFocus();
   fill(attentionEl, inbox.attention, "attention", t("emptyAttention"));
   fill(snoozedEl, inbox.snoozed, "snoozed", t("emptySnooze"));
   fill(handledEl, inbox.handled, "handled", t("emptyHandled"));
+  restoreReplyFocus(replyFocus);
   document.querySelector("#attention-count").textContent = String(inbox.attention.length);
   document.querySelector("#snoozed-count").textContent = String(inbox.snoozed.length);
   const pending = inbox.attention.length;
@@ -575,7 +654,9 @@ function errorMessage(error) {
   const text = String(error && error.message ? error.message : error);
   try {
     const parsed = JSON.parse(text);
-    if (typeof parsed.detail === "string") return parsed.detail;
+    if (typeof parsed.detail === "string") {
+      return parsed.detail === "Not Found" ? t("replyMissing") : parsed.detail;
+    }
   } catch (ignored) {
     // 接口有时直接返回文本。
   }

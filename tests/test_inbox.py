@@ -16,11 +16,18 @@ from telegram_news_monitor.bot_forward import (
 )
 from telegram_news_monitor.config import Settings
 from telegram_news_monitor.facetime import call_failure_reason, facetime_url, mask_label
+from telethon.errors import MessageIdInvalidError
+
 from telegram_news_monitor.monitor import (
+    ReplyUnavailable,
+    clean_reply_text,
     drop_session,
     folder_is_watched,
     folder_title,
+    is_merge_notice,
+    mentions_account,
     names_always_watched,
+    send_chat_reply,
     session_must_drop,
     should_track,
 )
@@ -31,10 +38,12 @@ from telegram_news_monitor.vip import allowed_when_vip_only, find_vip, overdue_i
 
 
 class _Message:
-    def __init__(self, mentioned=False):
+    def __init__(self, mentioned=False, text=""):
         self.action = None
         self.out = False
         self.mentioned = mentioned
+        self.message = text
+        self.entities = []
 
 
 class _Event:
@@ -73,6 +82,27 @@ class InboxTests(unittest.TestCase):
         self.store.close()
         self.tmp.cleanup()
 
+    def test_group_merge_notice_is_not_a_reminder(self):
+        self.assertTrue(is_merge_notice("group", "Code Branch Merge\nversion/261230"))
+        self.assertFalse(is_merge_notice("private", "Code Branch Merge"))
+        self.assertFalse(is_merge_notice("group", "@andy075501 看一下这个"))
+        self.store.add_message(
+            chat_id=-1,
+            message_id=3,
+            chat_title="FE-group",
+            chat_type="group",
+            sender_name="wbduoduo",
+            sender_id=1,
+            username="",
+            preview="Code Branch Merge\n代码已合",
+            received_at=1_000,
+        )
+        sample(self.store, 4, received_at=1_000)
+        ignored = self.store.handle_merge_notices(1_100)
+        self.assertEqual([item["message_id"] for item in ignored], [3])
+        pending = self.store.inbox(now=2_000)["attention"]
+        self.assertEqual([item["message_id"] for item in pending], [4])
+
     def test_new_message_waits_before_first_reminder(self):
         sample(self.store, 1, received_at=1_000)
         self.assertEqual(self.store.due_for_reminder(1_200, remind_after=300, remind_interval=900), [])
@@ -87,6 +117,45 @@ class InboxTests(unittest.TestCase):
         inbox = self.store.inbox(now=2_000)
         self.assertEqual(len(inbox["snoozed"]), 1)
         self.assertEqual(inbox["attention"], [])
+
+    def test_reply_text_rejects_blank_and_keeps_the_message(self):
+        self.assertEqual(clean_reply_text("  收到  "), "收到")
+        with self.assertRaises(ValueError):
+            clean_reply_text("   ")
+        with self.assertRaises(ValueError):
+            clean_reply_text("1" * 4001)
+
+    def test_send_reply_uses_the_connected_client(self):
+        class _Client:
+            def __init__(self):
+                self.sent = []
+
+            def is_connected(self):
+                return True
+
+            async def send_message(self, chat_id, text, reply_to=None):
+                self.sent.append((chat_id, text, reply_to))
+
+        client = _Client()
+        asyncio.run(send_chat_reply(client, 7, 3, "收到"))
+        self.assertEqual(client.sent, [(7, "收到", 3)])
+
+        class _Gone(_Client):
+            async def send_message(self, chat_id, text, reply_to=None):
+                if reply_to is not None:
+                    raise MessageIdInvalidError(request=None)
+                self.sent.append((chat_id, text, reply_to))
+
+        gone = _Gone()
+        asyncio.run(send_chat_reply(gone, 7, 3, "收到"))
+        self.assertEqual(gone.sent, [(7, "收到", None)])
+
+        class _Down(_Client):
+            def is_connected(self):
+                return False
+
+        with self.assertRaises(ReplyUnavailable):
+            asyncio.run(send_chat_reply(_Down(), 7, 3, "收到"))
 
     def test_reply_handles_only_earlier_messages(self):
         sample(self.store, 1, received_at=1_000)
@@ -134,6 +203,14 @@ class InboxTests(unittest.TestCase):
         )
         self.assertTrue(should_track(_event(group=True, mentioned=True), settings))
         self.assertFalse(should_track(_event(group=True, mentioned=False), settings))
+        named = _event(group=True, mentioned=False)
+        named.message.message = "please git pull @Andy075501 and update"
+        self.assertTrue(should_track(named, settings, username="andy075501"))
+        self.assertTrue(mentions_account(named.message, "andy075501"))
+        named.message.message = "please git pull @andy0755010"
+        self.assertFalse(should_track(named, settings, username="andy075501"))
+        named.message.message = "please git pull the repos"
+        self.assertFalse(should_track(named, settings, username="andy075501"))
         self.assertFalse(should_track(_event(channel=True), settings))
         self.assertTrue(should_track(_event(private=True), settings))
         always = Settings(**{**settings.__dict__, "watch_always": ("JSYW 技术支持", "yw_jssupport")})
@@ -296,7 +373,7 @@ class InboxTests(unittest.TestCase):
             facetime_url("not a contact")
         self.assertEqual(mask_label("+8613800138000"), "+8613800138***")
         self.assertIn("终端", call_failure_reason("untrusted"))
-        self.assertIn("点此以呼叫", call_failure_reason(""))
+        self.assertIn("直接以呼叫", call_failure_reason(""))
 
     def test_lite_link_uses_username_or_private_id(self):
         self.assertEqual(chat_url({"username": "@Ada_1", "chat_type": "group"}), "tg://resolve?domain=Ada_1")

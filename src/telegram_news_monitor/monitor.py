@@ -2,15 +2,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from telethon import TelegramClient, events, utils
 from telethon.tl.functions.messages import GetDialogFiltersRequest
-from telethon.tl.types import User
+from telethon.tl.types import MessageEntityMentionName, User
 from telethon.errors import (
     FloodWaitError,
+    MessageIdInvalidError,
     PasswordHashInvalidError,
     PhoneCodeExpiredError,
     PhoneCodeInvalidError,
@@ -28,6 +30,42 @@ from telegram_news_monitor.store import Store
 from telegram_news_monitor.vip import allowed_when_vip_only, match_key
 
 log = logging.getLogger("telegram_news_monitor.monitor")
+
+
+class ReplyUnavailable(Exception):
+    pass
+
+
+def clean_reply_text(value: str) -> str:
+    text = str(value or "").strip()
+    if not text:
+        raise ValueError("请先填写回复内容")
+    if len(text) > 4000:
+        raise ValueError("回复最多 4000 个字")
+    return text
+
+
+async def send_chat_reply(client: TelegramClient | None, chat_id: int, message_id: int, text: str) -> None:
+    if client is None or not client.is_connected():
+        raise ReplyUnavailable("Telegram 还没连上，暂时不能回复")
+    body = clean_reply_text(text)
+    try:
+        try:
+            await client.send_message(chat_id, body, reply_to=message_id)
+        except MessageIdInvalidError:
+            log.info("原消息已不在，改为直接发送 chat=%s", chat_id)
+            await client.send_message(chat_id, body)
+    except FloodWaitError as exc:
+        raise ReplyUnavailable(f"发送太频繁，请等 {exc.seconds} 秒后再试") from exc
+    except ReplyUnavailable:
+        raise
+    except Exception as exc:
+        log.warning("回复失败 chat=%s: %s", chat_id, type(exc).__name__)
+        raise ReplyUnavailable("这条消息暂时发不出去") from exc
+
+
+def is_merge_notice(kind: str, text: str) -> bool:
+    return kind == "group" and "code branch merge" in (text or "").casefold()
 
 
 def preview_of(message: Message) -> str:
@@ -89,7 +127,22 @@ def names_always_watched(settings: Settings, *names: object) -> bool:
     return False
 
 
-def should_track(event, settings: Settings, extra_names: tuple = ()) -> bool:
+def mentions_account(message, username: str = "", user_id: int | None = None) -> bool:
+    """Telegram drops the mentioned flag when one message @s too many people."""
+    if bool(getattr(message, "mentioned", False)):
+        return True
+    if user_id:
+        for entity in getattr(message, "entities", None) or []:
+            if isinstance(entity, MessageEntityMentionName) and int(getattr(entity, "user_id", 0) or 0) == int(user_id):
+                return True
+    name = (username or "").strip().lstrip("@")
+    text = getattr(message, "message", None) or ""
+    if not name or not text:
+        return False
+    return re.search(rf"(?<![A-Za-z0-9_])@{re.escape(name)}(?![A-Za-z0-9_])", text, re.IGNORECASE) is not None
+
+
+def should_track(event, settings: Settings, extra_names: tuple = (), username: str = "", user_id: int | None = None) -> bool:
     message = event.message
     if message.action or message.out:
         return False
@@ -102,7 +155,7 @@ def should_track(event, settings: Settings, extra_names: tuple = ()) -> bool:
             return False
         if settings.watch_groups == "all":
             return True
-        return bool(getattr(event, "mentioned", False) or message.mentioned)
+        return bool(getattr(event, "mentioned", False)) or mentions_account(message, username, user_id)
     if event.is_channel:
         return settings.watch_channels
     return False
@@ -298,6 +351,10 @@ async def _wait_relogin(state: AppState, stop: asyncio.Event) -> bool:
 
 
 async def _monitor_once(settings: Settings, store: Store, state: AppState, stop: asyncio.Event) -> bool:
+    ignored = store.handle_merge_notices(int(time.time()))
+    if ignored:
+        log.info("合码通知不提醒，已忽略 %s 条", len(ignored))
+        await refresh_bot_messages(settings, ignored, handled=True)
     state.telegram_status = "connecting"
     state.telegram_error = ""
     state.listening_since = None
@@ -316,6 +373,9 @@ async def _monitor_once(settings: Settings, store: Store, state: AppState, stop:
         await ensure_authorized(client, settings, state)
         me = await client.get_me()
         state.me_name = display_name(me)
+        state.me_username = str(getattr(me, "username", None) or "")
+        state.me_id = int(me.id) if getattr(me, "id", None) else None
+        state.client = client
         state.telegram_status = "ready"
         state.listening_since = int(time.time())
         log.info("已登录 %s，开始监听收件", state.me_name)
@@ -330,7 +390,9 @@ async def _monitor_once(settings: Settings, store: Store, state: AppState, stop:
                 display_name(sender),
                 getattr(sender, "username", None),
             )
-            if event.chat_id not in state.watch_chat_ids and not should_track(event, settings, extra):
+            if event.chat_id not in state.watch_chat_ids and not should_track(
+                event, settings, extra, state.me_username, state.me_id
+            ):
                 if event.is_private:
                     log.info("忽略私聊 chat=%s", event.chat_id)
                 return
@@ -389,6 +451,7 @@ async def _monitor_once(settings: Settings, store: Store, state: AppState, stop:
         state.telegram_status = "error" if session_must_drop(state.telegram_error) else "connecting"
         await _disconnect(client)
     finally:
+        state.client = None
         reminder_stop.set()
         if reminder_task is not None:
             reminder_task.cancel()
@@ -570,6 +633,10 @@ async def ingest_message(
         log.info("只监控 VIP，已忽略 %s / %s", chat_title, sender_name)
         return False
     received_at = int(message.date.timestamp())
+    notice = getattr(message, "message", None) or preview_of(message)
+    if is_merge_notice(kind, notice):
+        log.info("合码通知不提醒：%s / %s", chat_title, sender_name)
+        return False
     if store.in_active_chat(chat_id, received_at):
         log.info("正在聊天，3 分钟内的回复不提醒：%s / %s", chat_title, sender_name)
         return False
@@ -605,6 +672,8 @@ async def backfill_unread(
     state: AppState | None = None,
 ) -> int:
     cutoff = datetime.now(timezone.utc) - timedelta(hours=2)
+    username = str(getattr(state, "me_username", "") or "") if state is not None else ""
+    user_id = getattr(state, "me_id", None) if state is not None else None
     ingested = 0
     unread_hits: list[str] = []
     try:
@@ -649,9 +718,10 @@ async def backfill_unread(
                 if settings.watch_groups == "off":
                     continue
                 elif settings.watch_groups == "mentions":
-                    if mentions <= 0:
+                    # Telegram may omit the mention flag, so unread or recent groups still need a look.
+                    if mentions <= 0 and unread <= 0 and not recent:
                         continue
-                    limit = min(max(mentions, 5), 15)
+                    limit = min(max(mentions, unread, 10), 40)
                 else:
                     if unread <= 0 and not recent:
                         continue
@@ -673,9 +743,21 @@ async def backfill_unread(
                     not forced
                     and kind == "group"
                     and settings.watch_groups == "mentions"
-                    and not bool(getattr(message, "mentioned", False))
+                    and not mentions_account(message, username, user_id)
                 ):
                     continue
+                if (
+                    not forced
+                    and kind == "group"
+                    and settings.watch_groups == "mentions"
+                    and not bool(getattr(message, "mentioned", False))
+                    and cutoff is not None
+                ):
+                    date = message.date
+                    if date is not None and date.tzinfo is None:
+                        date = date.replace(tzinfo=timezone.utc)
+                    if date is not None and date < cutoff:
+                        continue
                 sender = await message.get_sender()
                 if await ingest_message(
                     store,

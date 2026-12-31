@@ -44,10 +44,10 @@ _worker_lock = asyncio.Lock()
 def call_failure_reason(output: str) -> str:
     if output == "untrusted":
         return (
-            "还不能自动点「点此以呼叫」。"
+            "还不能自动点「直接以呼叫」。"
             "请到系统设置的辅助功能里打开「终端」的开关。"
         )
-    return "呼叫没有接通。屏幕上的「点此以呼叫」没有被点到，通话没有开始。"
+    return "呼叫没有接通。屏幕上的「直接以呼叫」没有被点到，通话没有开始。"
 
 
 def mask_target(target: str) -> str:
@@ -72,6 +72,17 @@ if CommandLine.arguments.contains("check") {
   let trusted = AXIsProcessTrusted()
   print(trusted ? "trusted" : "untrusted")
   exit(trusted ? 0 : 2)
+}
+
+if CommandLine.arguments.contains("locate") {
+  if let banner = facetimeBanner(), let rect = frame(of: banner) {
+    let point = callPoint(in: rect)
+    print("banner \(Int(rect.minX)) \(Int(rect.minY)) \(Int(rect.width)) \(Int(rect.height))")
+    print("point \(Int(point.x)) \(Int(point.y))")
+    exit(0)
+  }
+  print("no-banner")
+  exit(1)
 }
 
 if CommandLine.arguments.contains("debug") {
@@ -149,7 +160,7 @@ func hasEnd(_ el: AXUIElement, _ depth: Int) -> Bool {
 func asksToClick(_ el: AXUIElement, _ depth: Int) -> Bool {
   if depth > 12 { return false }
   let label = blob(el)
-  if label.contains("点按以呼叫") || label.contains("点此以呼叫") || label.lowercased().contains("click to call") { return true }
+  if label.contains("点按以呼叫") || label.contains("点此以呼叫") || label.contains("直接以呼叫") || label.contains("直接呼叫") || label.lowercased().contains("click to call") { return true }
   for child in kids(el) where asksToClick(child, depth + 1) { return true }
   return false
 }
@@ -190,7 +201,7 @@ func isCallLabel(_ label: String) -> Bool {
   if label.contains("关闭") || folded.contains("close") || label.contains("取消") || folded.contains("cancel") { return false }
   if label.contains("拒绝") || folded.contains("decline") { return false }
   if label == "呼叫" || label == "Call" { return true }
-  if label.contains("点此以呼叫") || folded.contains("click to call") { return true }
+  if label.contains("点此以呼叫") || label.contains("直接以呼叫") || label.contains("直接呼叫") || folded.contains("click to call") { return true }
   if label.contains("呼叫") || folded.contains("call") { return true }
   return false
 }
@@ -234,6 +245,54 @@ let bannerAppIDs = [
   "com.apple.FaceTime.FaceTimeNotificationExtension",
 ]
 
+func bannerElement(in el: AXUIElement) -> AXUIElement? {
+  if text(el, kAXIdentifierAttribute) == "FACETIME_NOTIFICATION" { return el }
+  for child in kids(el) {
+    if let found = bannerElement(in: child) { return found }
+  }
+  return nil
+}
+
+func frame(of el: AXUIElement) -> CGRect? {
+  var positionValue: CFTypeRef?
+  var sizeValue: CFTypeRef?
+  guard AXUIElementCopyAttributeValue(el, kAXPositionAttribute as CFString, &positionValue) == .success,
+        AXUIElementCopyAttributeValue(el, kAXSizeAttribute as CFString, &sizeValue) == .success,
+        let positionValue, let sizeValue,
+        CFGetTypeID(positionValue) == AXValueGetTypeID(),
+        CFGetTypeID(sizeValue) == AXValueGetTypeID() else { return nil }
+  var position = CGPoint.zero
+  var size = CGSize.zero
+  guard AXValueGetValue(positionValue as! AXValue, .cgPoint, &position),
+        AXValueGetValue(sizeValue as! AXValue, .cgSize, &size),
+        size.width >= 160, size.height >= 48 else { return nil }
+  return CGRect(origin: position, size: size)
+}
+
+func callPoint(in rect: CGRect) -> CGPoint {
+  // The green phone button sits on the right of the banner, above the close mark.
+  CGPoint(x: rect.maxX - rect.width * 0.13, y: rect.minY + rect.height * 0.38)
+}
+
+func facetimeBanner() -> AXUIElement? {
+  for application in apps(["com.apple.notificationcenterui"]) {
+    if let banner = bannerElement(in: AXUIElementCreateApplication(application.processIdentifier)) {
+      return banner
+    }
+  }
+  return nil
+}
+
+func click(_ point: CGPoint) {
+  let source = CGEventSource(stateID: .hidSystemState)
+  let moved = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)
+  let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)
+  let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)
+  moved?.post(tap: .cghidEventTap)
+  down?.post(tap: .cghidEventTap)
+  up?.post(tap: .cghidEventTap)
+}
+
 func pressBanner() -> Bool {
   for application in apps(bannerAppIDs) {
     let root = AXUIElementCreateApplication(application.processIdentifier)
@@ -241,6 +300,11 @@ func pressBanner() -> Bool {
     if let button, AXUIElementPerformAction(button, kAXPressAction as CFString) == .success {
       return true
     }
+  }
+  // macOS 27 exposes the banner without a named button, so press the phone control by position.
+  if let banner = facetimeBanner(), let rect = frame(of: banner) {
+    click(callPoint(in: rect))
+    return true
   }
   return false
 }
